@@ -1,0 +1,73 @@
+"""共享契约层（design D14）：最内层，只依赖 Python 标准库。"""
+
+from xirang.contracts.events import (
+    AgentActionPayload,
+    BudgetUpdatedPayload,
+    Event,
+    EventPayload,
+    EventType,
+    Observation,
+    TaskCancellingPayload,
+    TaskCreatedPayload,
+    TaskStartedPayload,
+    TaskTerminalPayload,
+    ToolObservationPayload,
+    Usage,
+)
+from xirang.contracts.exceptions import (
+    CleanupError,
+    InternalError,
+    LLMError,
+    ProviderProtocolError,
+    SandboxError,
+    WorkspaceError,
+    XirangError,
+)
+from xirang.contracts.ports import (
+    EventSink,
+    LLMAdapter,
+    LLMResult,
+    SandboxBackend,
+    TaskSnapshot,
+    TaskStore,
+    WorkspaceStore,
+)
+from xirang.contracts.status import (
+    ObservationStatus,
+    TaskPhase,
+    TaskStatus,
+    TerminationReason,
+)
+
+__all__ = [
+    "AgentActionPayload",
+    "BudgetUpdatedPayload",
+    "CleanupError",
+    "Event",
+    "EventPayload",
+    "EventSink",
+    "EventType",
+    "InternalError",
+    "LLMAdapter",
+    "LLMError",
+    "LLMResult",
+    "Observation",
+    "ObservationStatus",
+    "ProviderProtocolError",
+    "SandboxBackend",
+    "SandboxError",
+    "TaskCancellingPayload",
+    "TaskCreatedPayload",
+    "TaskPhase",
+    "TaskSnapshot",
+    "TaskStartedPayload",
+    "TaskStatus",
+    "TaskStore",
+    "TaskTerminalPayload",
+    "TerminationReason",
+    "ToolObservationPayload",
+    "Usage",
+    "WorkspaceError",
+    "WorkspaceStore",
+    "XirangError",
+]

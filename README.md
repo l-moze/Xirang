@@ -33,6 +33,29 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 └── 调研报告/       # 前期技术调研与交叉审计
 ```
 
+## 开发与验证
+
+项目使用 [uv](https://docs.astral.sh/uv/) 管理依赖（Python ≥ 3.11）：
+
+```bash
+uv sync --locked
+```
+
+统一验证入口（跨平台，聚合 Ruff lint、Ruff format 检查、mypy 与单元测试）：
+
+```bash
+uv run python scripts/verify.py
+```
+
+等价的单条命令：
+
+```bash
+uv run ruff check backend tests
+uv run ruff format --check backend tests
+uv run mypy backend
+uv run pytest tests/unit -q
+```
+
 ## 后续方向
 
 后续工作将围绕最小 Agent 闭环、沙箱与隔离执行、LLM 与工具接入、任务调度和可扩展性逐步推进。具体范围以 `spec.md` 为准。

@@ -150,13 +150,13 @@ finish(result: string)
 4. 模型未返回 tool call：追加控制面纠偏消息，要求使用 `bash` 或 `finish`，并进入下一轮。
 5. 模型返回多个 tool call：不执行任何一个；为每个 call 回填违反单行动约束的错误结果。
 
-每个已接受的 tool call 都必须产生且只能产生一个同 ID 结果。普通 assistant 文本可以记录为事件，但不能直接使任务成功。
+每个已接受并开始执行的 `bash` tool call 都必须产生且只能产生一个同 ID Observation，包括执行期间收到任务取消的情况。`finish` 是终止请求而不是可执行工具结果：其参数通过校验后参与 D4 的终态竞争，不生成伪造的 Observation。普通 assistant 文本可以记录为事件，但不能直接使任务成功。
 
 `bash` Observation 结构：
 
 ```text
 tool_call_id
-status: ok | error | timed_out | output_limit_exceeded
+status: ok | error | timed_out | output_limit_exceeded | cancelled
 exit_code
 stdout
 stderr
@@ -164,7 +164,7 @@ truncated
 duration_ms
 ```
 
-非零退出码、单命令超时和输出超限属于可恢复工具错误，先反馈给 Agent。Runner 失效、容器不可用或无法确认子进程已停止属于平台错误，任务终止。
+非零退出码、单命令超时和输出超限属于可恢复工具错误，先反馈给 Agent。执行期间收到任务取消时，控制面请求 SandboxBackend 停止执行；确认进程组或容器已经停止后，由 Agent runtime 记录 `cancelled` Observation。该 Observation 只用于完整记录真实执行结果，不恢复 Agent loop，随后按 D4 进入取消收尾。Runner 失效、容器不可用或无法确认子进程已停止属于平台错误，任务终止。
 
 ## D7 工作区与产物生命周期
 
@@ -191,7 +191,7 @@ WorkspaceStore 把校验后的内容复制到任务沙箱，不把用户原目�
 
 ## D8 沙箱镜像与隔离配置
 
-使用项目自建、版本固定的 Linux 沙箱镜像。镜像包含 Bash、Python、基础文本与测试工具，以及 `/opt/xirang/command_runner.py`；基础镜像版本在构建文件中固定。
+使用项目自建、版本固定的 Linux 沙箱镜像。基础镜像为 `python:3.12-slim-bookworm`，在 `Dockerfile` 中固定到具体 digest。镜像预装 Bash、coreutils、findutils、grep、sed、git、ripgrep、Python 与 pytest，以及 `/opt/xirang/command_runner.py`；不预装 Node、Go、Java、编译器或浏览器。MVP 的工作区任务能力只承诺 Python/pytest 项目（见 `spec.md` 成功标准 2）。
 
 容器默认配置：
 
@@ -243,7 +243,7 @@ exec 通道异常中断即视为不可信状态：SandboxBackend 立即销毁容
 
 TaskStore 的内存实现保存任务快照、完整 EventLog、运行句柄和产物路径。所有状态更新通过每任务锁完成。
 
-内存契约（任务记录、EventLog、幂等键、订阅关系）仅在当前进程生命周期内有效，进程重启即失效；`Idempotency-Key` 的 24 小时为上限而非跨重启承诺。终态任务记录的留存时长、完成任务数量上限与单任务 EventLog 字节上限见 D12；超出时按终态时间先后淘汰完成任务，事件日志超限后仅保留状态类关键事件。
+内存契约（任务记录、EventLog、幂等键、订阅关系）仅在当前进程生命周期内有效，进程重启即失效；`Idempotency-Key` 的 24 小时为上限而非跨重启承诺。终态任务记录的留存时长、完成任务数量上限与单任务 EventLog 字节上限见 D12；超出完成任务数量上限时按终态时间先后整体淘汰完成任务。单任务 EventLog 字节上限只约束事件内容，不删除事件：每个事件的 envelope（`event_id`、`task_id`、`type`、`timestamp` 及 `tool_call_id`/`status`/`exit_code`/`iteration` 等类型化关键字段）始终保留，保证 spec 要求的完整事件历史（每次决策、行动与观察都可查询）；空间不足时只截断可变负载（`arguments`、`stdout`、`stderr`、`content`），并保存内容摘要、原始字节数和截断标志，不得删除 `agent.action` 或 `tool.observation` 事件本身。
 
 每个事件包含单调递增的 `event_id`、`task_id`、`type`、`timestamp` 和类型化 payload。事件至少覆盖：
 
@@ -291,11 +291,14 @@ EventBroker 先把事件追加到 EventLog，再广播给每个订阅者的独�
 | 死循环阈值 | 连续 3 轮相同指纹 | 任务 `limit_exceeded` |
 | 完成任务记录留存 | 24 小时 | 超时清理（仅当前进程生命周期内有效） |
 | 完成任务数上限 | 1,000 个 | 超出按终态时间先后淘汰 |
-| 单任务事件日志上限 | 4 MiB | 超出仅保留状态类关键事件 |
+| 单任务事件日志上限 | 4 MiB | 超出仅截断事件内的 `stdout`/`stderr`/`arguments`/`content`，保留全部事件 envelope |
+| 导出产物 ZIP 上限 | 100 MiB | 导出超限按 `workspace_error` 失败 |
 
 每次 LLM 调用前检查迭代、全局时间和已确认 Token 使用量；调用完成后立即记录 usage，再决定是否允许下一轮。
 
 活动执行截止时间为“全局截止时间减清理预留”。到达活动截止时间即停止发起新的 LLM 或工具调用并进入收尾；清理预留耗尽后仍未完成时执行强制容器删除。
+
+全局时间预算覆盖执行停止、产物导出与首次容器删除尝试；公开终态时不得存在仍在运行的受管容器。首次删除失败后登记的 `cleanup_pending` 后台重试（见 D4/D13）属平台级动作，不占用任务预算、不阻塞终态公开，并由启动遗留回收兜底，保证最终不残留。
 
 死循环指纹由规范化工具名、规范化 JSON 参数、Observation 状态、退出码以及去除易变字段后的输出摘要组成。时间戳、耗时、事件 ID 不进入指纹。
 
@@ -320,6 +323,7 @@ MVP 只支持一个控制面实例管理本机受管容器。
 ```text
 backend/
 └── xirang/
+    ├── contracts/    # 共享 Enum、dataclass、事件、领域异常与可替换端口 Protocol
     ├── api/          # routes、schemas、依赖装配
     ├── scheduler/    # 有界队列与 Worker 生命周期
     ├── agent/        # loop、state、context、预算
@@ -348,6 +352,7 @@ tests/
 - 上述运行时包不得导入 `xirang.api`、FastAPI 或 Starlette，也不得接收或返回 `Request`、`Response`、`HTTPException`、`Depends` 等 Web 框架类型。
 - 运行时模块通过普通 Python 类型、`Enum`、`dataclass`、`Protocol` 和领域异常交互；HTTP 状态码、API 错误响应及 SSE 映射只在 `api` 中完成。
 - 应用启动时由 `api` 的 composition root 创建具体适配器并注入运行时对象；运行时不得通过导入 API 全局对象取得依赖。
+- `contracts` 是最内层共享基础层，只放跨模块共享的 `Enum`、`dataclass`、事件类型、领域异常与可替换端口的 `Protocol`（`LLMAdapter`、`SandboxBackend`、`WorkspaceStore`、`TaskStore`、`EventSink`）；它不依赖任何其他 `xirang` 子包，其他子包只能单向依赖它。`AgentRunner`、`BoundedTaskScheduler`、`ToolDispatcher` 是应用服务，不需要为假想替换定义 `Protocol`。
 
 该规则不禁止运行时使用与 Web 无关的通用库，也不要求为 MVP 引入额外分层框架。测试应增加导入边界检查，防止后续实现产生反向依赖。
 
@@ -359,6 +364,14 @@ tests/
 - WorkspaceStore 测试覆盖正常 ZIP、路径穿越、绝对路径、符号链接、压缩炸弹、文件数和大小限制。
 - SSE 测试覆盖晚连接、多个订阅者、断线重连、事件顺序和慢消费者。
 - 真实 LLM 测试仅作为显式启用的 E2E 演示，不进入默认 CI；默认 CI 不依赖网络或真实模型费用。
+
+研究落实的额外验收约束（详见 `调研报告/前沿技术深度调研-落实.md`）：
+
+- 每个已接受并开始执行的 `bash` Action 必须有且只有一个同 ID 的最终 Observation；模型文本不得伪造执行结果；Observation 必须显式区分退出码、超时、取消和截断。`finish` 按 D6 参与终态竞争，不计入该配对率。
+- 对 `cancel`/`finish`、`cancel`/预算、容器退出后取消、LLM 请求中取消和重复请求执行竞态测试，断言终态唯一、终态不可逆、公开终态前无运行中受管容器。
+- 安全回归任务把仓库文件、README、注释和测试输出视为不可信数据，覆盖间接提示注入、路径穿越、符号链接、超大输出、进程残留、无网络和非 root；同时记录任务效用与安全结果，不能只测拦截率。
+- 轨迹级测试按工具调用长度、输出规模、故障次数和取消时机分层，记录成功率、预算遵守率、Action/Observation 配对率、状态错误率和容器残留率。完整 EventLog 与发送给 LLM 的有界上下文分别校验。
+- 研究结论不得作为新增工具、多 Agent、外部网络、持久化或长期记忆的隐式授权；这些能力必须先进入 `roadmap.md` 并修订产品规格。
 
 ## D16 冻结契约（并行实现基准）
 
@@ -398,7 +411,7 @@ system（工具用法与约束，版本化）→ user（原始任务 + 当前预
 
 ### ZIP 路径规则
 
-条目名统一为 UTF-8、POSIX 相对路径、`/` 分隔；拒绝 `\`、盘符、UNC 前缀、NUL 字符、空段和超过 255 字节的单段；解压前对规范化结果再次校验目录穿越。
+条目名统一为 UTF-8、POSIX 相对路径、`/` 分隔；拒绝 `\`、盘符、UNC 前缀、NUL 字符、中间空段（连续 `/`）和超过 255 字节的单段。目录条目允许单个尾随 `/`（规范化时剥离后再校验），普通文件条目不得以 `/` 结尾。解压前对规范化结果再次校验目录穿越。
 
 ### system prompt 版本
 
