@@ -12,9 +12,13 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 
 ## 当前阶段
 
-仓库目前处于初始化阶段，仅建立项目说明、产品规格和 Agent 协作规范，尚未开始系统实现。
+仓库目前处于设计完成、实现尚未开始的阶段，已建立产品规格、MVP 技术设计、后续扩展边界和 Agent 协作规范。
 
 [spec.md](./spec.md) 是当前项目唯一的产品规格；技术调研用于提供参考，不替代产品规格。
+
+技术实现决策（协议、选型、模块拆分、预算默认值）以 [docs/design.md](./docs/design.md) 为准；它与 spec.md 冲突时，先修订 spec.md 再同步设计文档。
+
+后续扩展候选统一记录在 [docs/roadmap.md](./docs/roadmap.md)；该文件不构成当前需求、设计决策或开发计划。
 
 ## 仓库结构
 
@@ -23,7 +27,10 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 ├── README.md       # 项目入口
 ├── AGENTS.md       # AI Agent 协作规范
 ├── spec.md         # 产品规格
-└── 调研报告/       # 前期技术调研
+├── docs/
+│   ├── design.md   # 技术设计（MVP 实现决策）
+│   └── roadmap.md  # 后续扩展候选（非当前承诺）
+└── 调研报告/       # 前期技术调研与交叉审计
 ```
 
 ## 后续方向
