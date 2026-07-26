@@ -426,6 +426,8 @@ system（工具用法与约束，版本化）→ user（原始任务 + 当前预
 
 system prompt 为代码内常量并携带 `SYSTEM_PROMPT_VERSION`（语义化版本）；修改必须同步更新版本号、相关测试与本节说明。
 
+当前版本为 `1.1.0`。在既有 `bash`/`finish` 工具契约内增加跨模型兼容性约束：结构化调用的函数名必须精确匹配工具 Schema，不得输出其他 Agent Runtime 的伪工具标记；沙箱不存在控制面 `apply_patch` 工具，文件修改应通过 `bash` 调用沙箱内已有命令，并保持参数为合法 JSON 字符串。
+
 ## 开发环境前提
 
 - Windows + Docker Desktop（Linux 容器模式）或 WSL2。Docker Desktop 版本 ≥ 4.71.0，且未启用 Docker Model Runner（CVE-2026-5843：macOS 上 Docker Desktop 自 4.56.0 起、4.71.0 之前的 Model Runner 允许容器经 `model-runner.docker.internal` 在宿主机执行代码，4.71.0 已修复；Windows 不受影响，但作为跨平台统一前提保留）。

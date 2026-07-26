@@ -236,7 +236,7 @@ async def _spool_upload(upload: UploadFile, config: XirangConfig) -> Path:
                         f"上传 ZIP 超过 {config.workspace_zip_max_bytes} 字节上限",
                     )
                 handle.write(chunk)
-    except ApiError:
+    except BaseException:
         with contextlib.suppress(OSError):
             path.unlink(missing_ok=True)
         raise

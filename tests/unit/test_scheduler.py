@@ -175,6 +175,8 @@ class TestCancellation:
         await harness.sandbox.create_started.wait()
         cancel_result = await harness.scheduler.cancel(snapshot.task_id)
         assert cancel_result.status is TaskStatus.PENDING  # 尚未收口
+        repeated = await harness.scheduler.cancel(snapshot.task_id)
+        assert repeated.status is TaskStatus.PENDING
         harness.sandbox.create_gate.set()
         await harness.scheduler.wait_task(snapshot.task_id)
         final = await harness.scheduler.get(snapshot.task_id)
@@ -182,6 +184,12 @@ class TestCancellation:
         assert final.started_at is None  # 从未进入 running
         assert harness.sandbox.removed  # 已建沙箱被销毁
         assert harness.llms == []  # LLM 从未被调用
+        events = await harness.store.get_events(snapshot.task_id)
+        assert [e.type for e in events] == [
+            EventType.TASK_CREATED,
+            EventType.TASK_CANCELLING,
+            EventType.TASK_TERMINAL,
+        ]
 
     async def test_cancel_running_task(self, harness: SchedulerHarness) -> None:
         harness.sandbox.program(BlockUntilStop())

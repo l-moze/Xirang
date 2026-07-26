@@ -242,7 +242,11 @@ class BoundedTaskScheduler:
                 entry.done.set()
             else:
                 # preparing 阶段：置标记，由 Worker 的两个检查点收口。
-                entry.cancel_flag = True
+                if not entry.cancel_flag:
+                    entry.cancel_flag = True
+                    await self._emit_entry_event(
+                        entry, EventType.TASK_CANCELLING, TaskCancellingPayload()
+                    )
         snapshot = await self._store.get(task_id)
         assert snapshot is not None
         return snapshot
