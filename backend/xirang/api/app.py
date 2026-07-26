@@ -5,12 +5,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -54,6 +54,16 @@ def build_components(
     workspace = LocalWorkspaceStore(
         config, sandbox, staging_root=staging_root, artifacts_root=artifacts_root
     )
+
+    async def _periodic_artifact_purge() -> None:
+        # D7：产物过期由启动与定时清理共同保证。
+        await asyncio.to_thread(
+            purge_expired_artifacts,
+            artifacts_root,
+            config.artifact_retention_seconds,
+            time.time(),
+        )
+
     scheduler = BoundedTaskScheduler(
         config,
         llm_provider=llm_provider,
@@ -61,6 +71,7 @@ def build_components(
         workspace=workspace,
         store=store,
         events=broker,
+        periodic_cleanup=_periodic_artifact_purge,
     )
     return AppComponents(
         config=config,
@@ -137,16 +148,22 @@ def build_default_app() -> FastAPI:
     `build_components` 注入 Fake LLM。
     """
 
-    def _no_llm(task_id: str) -> Any:
-        raise NotImplementedError("真实 LLMAdapter 属 M5；当前请注入测试适配器")
-
     from xirang.config import load_config
+    from xirang.llm.adapter import OpenAIChatAdapter
     from xirang.sandbox.backend import DockerSandboxBackend
 
     config = load_config()
+    if not config.llm_model or not config.llm_api_key:
+        raise RuntimeError("缺少 LLM 配置：请设置 XIRANG_LLM_MODEL 与 XIRANG_LLM_API_KEY 环境变量")
+    # 单适配器实例在任务间共享（AsyncOpenAI 客户端线程安全、无任务状态）。
+    adapter = OpenAIChatAdapter(config)
+
+    def _llm(task_id: str) -> LLMAdapter:
+        return adapter
+
     components = build_components(
         config,
-        llm_provider=_no_llm,
+        llm_provider=_llm,
         sandbox=DockerSandboxBackend(config),
         staging_root=Path("var/staging"),
         artifacts_root=Path("var/artifacts"),

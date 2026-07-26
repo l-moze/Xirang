@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "docker>=7.1",
     "fastapi>=0.140.0",
+    "openai>=2.0",
     "python-multipart>=0.0.32",
     "uvicorn>=0.51.0",
 ]
@@ -44,7 +45,7 @@ mypy_path = "backend"
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["docker", "docker.*"]
+module = ["docker", "docker.*", "openai", "openai.*"]
 follow_imports = "skip"
 ignore_missing_imports = true
 

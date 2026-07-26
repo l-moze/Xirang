@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import dataclasses
 import json
@@ -98,7 +97,6 @@ def build_router(
     broker: EventBroker,
 ) -> APIRouter:
     router = APIRouter()
-    idempotency_lock = asyncio.Lock()
 
     @router.post("/tasks", status_code=202)
     async def create_task(
@@ -146,7 +144,9 @@ def build_router(
             }
 
         if idempotency_key:
-            async with idempotency_lock:
+            # 同键提交经 Store 的按键锁串行化：并发重复提交返回首个句柄，
+            # 不重复入队（D2）；不同键互不阻塞。
+            async with store.idempotency_guard(idempotency_key):
                 return await submit_once()
         return await submit_once()
 

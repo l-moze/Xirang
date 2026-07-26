@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -66,3 +67,27 @@ class FakeLLMAdapter:
         if isinstance(item, Exception):
             raise item
         return item
+
+
+class BlockingLLMAdapter:
+    """在下一次调用处阻塞，供取消竞态测试使用。"""
+
+    def __init__(self, result: LLMResult) -> None:
+        self.result = result
+        self.started = asyncio.Event()
+        self.cancelled = False
+        self.calls = 0
+
+    async def complete(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        tools: Sequence[Mapping[str, Any]],
+    ) -> LLMResult:
+        self.calls += 1
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        return self.result

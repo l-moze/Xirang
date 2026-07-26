@@ -9,35 +9,19 @@ from pathlib import Path
 import docker
 import pytest
 
+from tests.fixtures.api_harness import ApiHarness, running_client
 from tests.fixtures.fake_llm import bash_response, finish_response
-from tests.integration.test_api_lifecycle import ApiHarness, running_client
 from xirang.config import XirangConfig
 from xirang.sandbox.backend import DockerSandboxBackend
 
 pytestmark = pytest.mark.docker
 
 
-class DockerApiHarness(ApiHarness):
-    def __init__(self, tmp_path: Path, backend: DockerSandboxBackend) -> None:
-        super().__init__(tmp_path)
-        # 用真实 Docker 后端替换 Fake（组件在父类构造后重建）。
-        from xirang.api.app import build_components
-
-        self.docker_backend = backend
-        self.components = build_components(
-            self.config,
-            llm_provider=self._provide_llm,
-            sandbox=backend,
-            staging_root=tmp_path / "staging",
-            artifacts_root=tmp_path / "artifacts",
-        )
-
-
 class TestFullStack:
     async def test_hello_task_end_to_end(
         self, backend: DockerSandboxBackend, docker_config: XirangConfig, tmp_path: Path
     ) -> None:
-        harness = DockerApiHarness(tmp_path, backend)
+        harness = ApiHarness(tmp_path, sandbox=backend)
         harness.queue_script(
             [
                 bash_response("echo xirang-full-stack > hello.txt", call_id="c1"),

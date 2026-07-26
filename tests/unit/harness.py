@@ -10,7 +10,7 @@ from tests.fixtures.fake_runtime import FakeWorkspaceStore, MemoryTaskStore, Rec
 from tests.fixtures.fake_sandbox import FakeSandboxBackend
 from xirang.agent.loop import AgentRunner, AgentRunOutcome
 from xirang.config import XirangConfig
-from xirang.contracts.ports import LLMResult
+from xirang.contracts.ports import LLMAdapter, LLMResult
 
 
 class FakeClock:
@@ -47,12 +47,13 @@ def make_harness(
     config: XirangConfig | None = None,
     workspace: FakeWorkspaceStore | None = None,
     sandbox: FakeSandboxBackend | None = None,
+    llm: LLMAdapter | None = None,
     **config_overrides: object,
 ) -> Harness:
     cfg = config or XirangConfig()
     if config_overrides:
         cfg = replace(cfg, **config_overrides)  # type: ignore[arg-type]
-    llm = FakeLLMAdapter(script)
+    llm = llm or FakeLLMAdapter(script)
     box = sandbox or FakeSandboxBackend()
     ws = workspace or FakeWorkspaceStore()
     store = MemoryTaskStore()

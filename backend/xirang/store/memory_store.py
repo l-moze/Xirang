@@ -158,7 +158,7 @@ class MemoryTaskStore:
     # ---- 留存（D12） ----------------------------------------------------
 
     async def purge_expired(self) -> int:
-        """删除超过留存期的完成任务记录；返回删除数。"""
+        """删除超过留存期的完成任务记录并回收过期幂等状态；返回删除数。"""
         async with self._lock:
             cutoff = self._clock() - self._config.finished_task_retention_seconds
             expired = [
@@ -168,7 +168,26 @@ class MemoryTaskStore:
             ]
             for task_id in expired:
                 del self._records[task_id]
+            self._purge_idempotency_locked()
             return len(expired)
+
+    def _purge_idempotency_locked(self) -> None:
+        """回收过期幂等键及其未被持有的锁，防止锁字典随键无界增长。
+
+        只清理 TTL 已过的键；对应锁仅在未被持有（无并发提交串行化）时删除，
+        绝不移除正在使用的锁。持有者释放后，键已随记忆过期，下次调用重建。
+        """
+        now = self._clock()
+        ttl = self._config.idempotency_key_ttl_seconds
+        expired_keys = [
+            key for key, (_, created) in self._idempotency.items() if now - created > ttl
+        ]
+        for key in expired_keys:
+            del self._idempotency[key]
+        for key in list(self._idempotency_locks):
+            lock = self._idempotency_locks[key]
+            if key not in self._idempotency and not lock.locked():
+                del self._idempotency_locks[key]
 
     def _evict_over_capacity(self) -> None:
         finished = sorted(

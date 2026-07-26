@@ -5,64 +5,16 @@ from __future__ import annotations
 import asyncio
 import io
 import zipfile
-from collections import deque
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
-from dataclasses import replace
 from pathlib import Path
 
-import httpx
 import pytest
 
-from tests.fixtures.fake_llm import FakeLLMAdapter, bash_response, finish_response
-from tests.fixtures.fake_sandbox import BlockUntilStop, FakeSandboxBackend
+from tests.fixtures.api_harness import ApiHarness, running_client
+from tests.fixtures.fake_llm import bash_response, finish_response
+from tests.fixtures.fake_sandbox import BlockUntilStop
 from tests.fixtures.zip_builder import ZipEntry, build_zip
-from xirang.api.app import AppComponents, build_components, create_app
-from xirang.config import XirangConfig
-from xirang.contracts.ports import LLMAdapter, LLMResult
 
-
-class ApiHarness:
-    def __init__(self, tmp_path: Path, **config_overrides: object) -> None:
-        base = replace(
-            XirangConfig(),
-            cleanup_retry_interval_seconds=0.01,
-            shutdown_timeout_seconds=2.0,
-            max_concurrent_tasks=1,
-            max_queued_tasks=2,
-        )
-        self.config = replace(base, **config_overrides)  # type: ignore[arg-type]
-        self.sandbox = FakeSandboxBackend()
-        self._scripts: deque[Sequence[LLMResult | Exception]] = deque()
-        self.components: AppComponents = build_components(
-            self.config,
-            llm_provider=self._provide_llm,
-            sandbox=self.sandbox,
-            staging_root=tmp_path / "staging",
-            artifacts_root=tmp_path / "artifacts",
-        )
-
-    def _provide_llm(self, task_id: str) -> LLMAdapter:
-        script = self._scripts.popleft() if self._scripts else [finish_response("done")]
-        return FakeLLMAdapter(script)
-
-    def queue_script(self, script: Sequence[LLMResult | Exception]) -> None:
-        self._scripts.append(script)
-
-    async def wait_terminal(self, client: httpx.AsyncClient, task_id: str) -> dict[str, object]:
-        await self.components.scheduler.wait_task(task_id)
-        response = await client.get(f"/tasks/{task_id}")
-        assert response.status_code == 200
-        return dict(response.json())
-
-
-@asynccontextmanager
-async def running_client(harness: ApiHarness) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(harness.components)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
+__all__ = ["ApiHarness", "running_client"]
 
 
 @pytest.fixture
@@ -200,6 +152,17 @@ class TestBackpressureAndCancel:
             first = await client.post("/tasks", data={"task": "t"}, headers=headers)
             second = await client.post("/tasks", data={"task": "t"}, headers=headers)
             assert first.json()["task_id"] == second.json()["task_id"]
+
+    async def test_concurrent_same_idempotency_key_single_task(self, harness: ApiHarness) -> None:
+        # 同键并发提交：按键锁串行化，只创建一个任务（D2）。
+        async with running_client(harness) as client:
+            headers = {"Idempotency-Key": "race"}
+            responses = await asyncio.gather(
+                *(client.post("/tasks", data={"task": "t"}, headers=headers) for _ in range(5))
+            )
+            assert all(r.status_code == 202 for r in responses)
+            task_ids = {r.json()["task_id"] for r in responses}
+            assert len(task_ids) == 1
 
     async def test_concurrent_idempotency_key_creates_one_task(self, harness: ApiHarness) -> None:
         async with running_client(harness) as client:

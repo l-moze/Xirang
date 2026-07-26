@@ -12,7 +12,7 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 
 ## 当前阶段
 
-M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace 与 M4 平台闭环（调度/API/SSE/生命周期）已落地并完成各自验证；下一阶段是 M5 真实 LLM 接入与 E2E 验收。已建立产品规格、MVP 技术设计、后续扩展边界和 Agent 协作规范。
+M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace、M4 平台闭环（调度/API/SSE/生命周期）与 M5 真实 LLM 接入已落地并完成验证。已建立产品规格、MVP 技术设计、后续扩展边界和 Agent 协作规范。
 
 [spec.md](./spec.md) 是当前项目唯一的产品规格；技术调研用于提供参考，不替代产品规格。
 
@@ -63,6 +63,27 @@ Docker 集成测试（需本机 Docker Desktop 与已构建的沙箱镜像）：
 docker build -t xirang-sandbox:dev sandbox/
 uv run pytest tests/integration -q -m docker
 ```
+
+真实 LLM E2E（显式启用，不进入默认验证）：
+
+```bash
+cp .env.example .env
+# 编辑 .env，只替换所选 Provider 的 API Key
+uv run --env-file .env pytest tests/e2e -q
+```
+
+PowerShell 可使用：
+
+```powershell
+Copy-Item .env.example .env
+# 编辑 .env 后直接运行：
+uv run --env-file .env pytest tests/e2e -q
+```
+
+`.env` 已被 `.gitignore` 排除。OpenRouter 和 Groq 使用 OpenAI Chat
+Completions 兼容根地址（分别为 `https://openrouter.ai/api/v1` 与
+`https://api.groq.com/openai/v1`），不要把 `/responses` 路径填入
+`XIRANG_LLM_BASE_URL`。真实 API Key 不应提交、写入日志或发到协作消息中。
 
 ## 后续方向
 

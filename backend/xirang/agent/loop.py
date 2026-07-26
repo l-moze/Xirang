@@ -34,6 +34,7 @@ from xirang.contracts.exceptions import SandboxError, XirangError
 from xirang.contracts.ports import (
     EventSink,
     LLMAdapter,
+    LLMResult,
     SandboxBackend,
     TaskSnapshot,
     TaskStore,
@@ -207,7 +208,9 @@ class AgentRunner:
             messages = self._context.build(
                 SYSTEM_PROMPT, task_text, budget.remaining_summary(), transactions
             )
-            result = await self._llm.complete(messages, TOOL_SCHEMAS)
+            result = await self._complete_with_cancel(messages)
+            if result is None:
+                return await self._terminal_cancelled()
             budget.record_llm_usage(result.prompt_tokens, result.completion_tokens)
             await self._emit_budget()
 
@@ -294,6 +297,32 @@ class AgentRunner:
                 return await self._terminal(
                     TaskStatus.LIMIT_EXCEEDED, TerminationReason.DEAD_LOOP, None, None
                 )
+
+    async def _complete_with_cancel(self, messages: list[dict[str, object]]) -> LLMResult | None:
+        """等待 LLM 时同步观察取消，避免慢供应商请求拖住任务收口。"""
+        assert self._state is not None
+        llm_task = asyncio.ensure_future(self._llm.complete(messages, TOOL_SCHEMAS))
+        cancel_task = asyncio.ensure_future(self._state.wait_cancel())
+        try:
+            done, _ = await asyncio.wait(
+                {llm_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+        except asyncio.CancelledError:
+            llm_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await llm_task
+            raise
+        finally:
+            cancel_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await cancel_task
+        if llm_task in done:
+            return llm_task.result()
+
+        llm_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await llm_task
+        return None
 
     async def _exec_with_cancel(self, action: BashAction) -> Observation:
         """执行 bash；执行期间收到取消时停止沙箱并回填 cancelled Observation。"""
@@ -469,6 +498,11 @@ class AgentRunner:
         )
         return pending
 
+    @property
+    def has_pending_termination(self) -> bool:
+        """是否存在待确认的延迟终态（关闭路径对账用）。"""
+        return self._pending is not None
+
     async def resolve_pending_termination(self) -> AgentRunOutcome:
         """平台清理器重试入口：环境停止确认后发布延迟终态。"""
         pending = self._pending
@@ -481,6 +515,25 @@ class AgentRunner:
                 await self._force_destroy()
             except XirangError:
                 return pending  # 仍未确认：保持 cleanup_pending
+        self._pending = None
+        return await self._publish_terminal(
+            pending.intended_status,
+            pending.intended_reason,
+            pending.final_message,
+            pending.error,
+            pending.artifact_available,
+        )
+
+    async def publish_pending_after_external_stop(self) -> AgentRunResult | None:
+        """环境已由外部（关闭兜底强删）确认停止后发布延迟终态。
+
+        关闭路径强删容器成功即证明环境已停止，此时不应再让任务停留在
+        cleanup_pending。仅在确有待确认延迟终态时发布，且只发布一次。
+        """
+        pending = self._pending
+        if pending is None:
+            return None
+        self._sandbox_stopped = True
         self._pending = None
         return await self._publish_terminal(
             pending.intended_status,
@@ -560,8 +613,11 @@ class AgentRunner:
             payload=payload,
         )
         self._last_event_id = event_id
+        # EventLog 追加是强制的（失败为平台错误）；广播尽力而为——
+        # 实时订阅者丢失可凭 EventLog 与 Last-Event-ID 重连回放（D10）。
         await self._store.append_event(event)
-        await self._events.emit(event)
+        with contextlib.suppress(Exception):
+            await self._events.emit(event)
 
     async def _emit_action(self, tool: str, arguments: str) -> None:
         limit = self._config.observation_projection_max_chars

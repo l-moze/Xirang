@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -92,6 +92,7 @@ class BoundedTaskScheduler:
         workspace: WorkspaceStore,
         store: TaskStore,
         events: EventSink,
+        periodic_cleanup: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._config = config
         self._llm_provider = llm_provider
@@ -99,6 +100,7 @@ class BoundedTaskScheduler:
         self._workspace = workspace
         self._store = store
         self._events = events
+        self._periodic_cleanup = periodic_cleanup
         self._queue: asyncio.Queue[_TaskEntry | None] = asyncio.Queue(
             maxsize=config.max_queued_tasks
         )
@@ -153,10 +155,30 @@ class BoundedTaskScheduler:
         sandbox_ids = self._deletion_retries | {
             entry.sandbox_id for entry in self._entries.values() if entry.sandbox_id is not None
         }
+        removed: set[str] = set()
         for sandbox_id in sandbox_ids:
             with contextlib.suppress(XirangError):
                 await self._sandbox.remove(sandbox_id)
                 self._deletion_retries.discard(sandbox_id)
+                removed.add(sandbox_id)
+        # 强删成功即证明环境已确认停止：对仍处 cleanup_pending 的任务发布延迟
+        # 终态，避免 Worker 被取消后任务永久停留在 running/termination_pending。
+        for entry in list(self._entries.values()):
+            runner = entry.runner
+            if runner is None or entry.terminal_published:
+                continue
+            if entry.sandbox_id is not None and entry.sandbox_id not in removed:
+                continue  # 环境未确认停止：不发布终态（停止确认优先）
+            if not runner.has_pending_termination:
+                continue
+            async with entry.lock:
+                if entry.terminal_published:
+                    continue
+                with contextlib.suppress(Exception):
+                    result = await runner.publish_pending_after_external_stop()
+                    if result is not None:
+                        entry.terminal_published = True
+                        entry.done.set()
 
     # ---- 提交与取消 -----------------------------------------------------
 
@@ -170,19 +192,29 @@ class BoundedTaskScheduler:
             task_id = str(uuid.uuid4())
             await self._workspace.stage(task_id, workspace_zip)  # WorkspaceError → API 400
             entry = _TaskEntry(task_id=task_id, task_text=task_text, created_at=_utc_now())
-            self._entries[task_id] = entry
-            snapshot = _pending_snapshot(entry)
-            await self._store.save(snapshot)
-            event = Event(
-                event_id=entry.allocate_event_id(),
-                task_id=task_id,
-                type=EventType.TASK_CREATED,
-                timestamp=entry.created_at,
-                payload=TaskCreatedPayload(task=task_text, has_workspace=workspace_zip is not None),
-            )
-            await self._store.append_event(event)
-            await self._events.emit(event)
-            self._queue.put_nowait(entry)
+            try:
+                self._entries[task_id] = entry
+                snapshot = _pending_snapshot(entry)
+                await self._store.save(snapshot)
+                event = Event(
+                    event_id=entry.allocate_event_id(),
+                    task_id=task_id,
+                    type=EventType.TASK_CREATED,
+                    timestamp=entry.created_at,
+                    payload=TaskCreatedPayload(
+                        task=task_text, has_workspace=workspace_zip is not None
+                    ),
+                )
+                await self._store.append_event(event)
+                with contextlib.suppress(Exception):
+                    await self._events.emit(event)  # 广播尽力而为（可凭日志回放）
+                self._queue.put_nowait(entry)
+            except BaseException:
+                # 已暂存但未入队：回滚任务记录并清理暂存，不留孤儿目录。
+                self._entries.pop(task_id, None)
+                with contextlib.suppress(Exception):
+                    await self._workspace.cleanup(task_id)
+                raise
             return snapshot
 
     async def cancel(self, task_id: str) -> TaskSnapshot:
@@ -262,32 +294,45 @@ class BoundedTaskScheduler:
                 with contextlib.suppress(XirangError):
                     await self._sandbox.remove(sandbox_id)
             async with entry.lock:
-                await self._publish_terminal_locked(
-                    entry, TaskStatus.FAILED, exc.termination_reason, str(exc)
-                )
+                if entry.cancel_flag:
+                    # 取消已请求且任务从未运行：用户意图优先于准备失败原因。
+                    await self._publish_terminal_locked(
+                        entry, TaskStatus.CANCELLED, TerminationReason.CANCELLED_BY_USER, None
+                    )
+                else:
+                    await self._publish_terminal_locked(
+                        entry, TaskStatus.FAILED, exc.termination_reason, str(exc)
+                    )
             return
-        async with entry.lock:
-            if entry.cancel_flag:
-                # preparing 检查点 2：已建沙箱立即销毁，绝不进入 running。
-                with contextlib.suppress(XirangError):
-                    await self._sandbox.remove(sandbox_id)
-                await self._publish_terminal_locked(
-                    entry, TaskStatus.CANCELLED, TerminationReason.CANCELLED_BY_USER, None
+        try:
+            async with entry.lock:
+                if entry.cancel_flag:
+                    # preparing 检查点 2：已建沙箱立即销毁，绝不进入 running。
+                    with contextlib.suppress(XirangError):
+                        await self._sandbox.remove(sandbox_id)
+                    await self._publish_terminal_locked(
+                        entry, TaskStatus.CANCELLED, TerminationReason.CANCELLED_BY_USER, None
+                    )
+                    return
+                runner = AgentRunner(
+                    config=self._config,
+                    llm=self._llm_provider(entry.task_id),
+                    sandbox=self._sandbox,
+                    workspace=self._workspace,
+                    store=self._store,
+                    events=self._events,
+                    event_ids=entry.allocate_event_id,
                 )
-                return
-            runner = AgentRunner(
-                config=self._config,
-                llm=self._llm_provider(entry.task_id),
-                sandbox=self._sandbox,
-                workspace=self._workspace,
-                store=self._store,
-                events=self._events,
-                event_ids=entry.allocate_event_id,
+                entry.runner = runner
+            outcome = await runner.run(
+                entry.task_id, entry.task_text, sandbox_id, created_at=entry.created_at
             )
-            entry.runner = runner
-        outcome = await runner.run(
-            entry.task_id, entry.task_text, sandbox_id, created_at=entry.created_at
-        )
+        except BaseException:
+            # 非预期异常（含 Worker 被取消）：尽力销毁已建沙箱后再上抛，
+            # 不把运行中容器留给兜底清扫之外的路径。
+            with contextlib.suppress(XirangError):
+                await self._sandbox.remove(sandbox_id)
+            raise
         resolved: AgentRunResult | None
         if isinstance(outcome, CleanupPending):
             # 停止确认优先：环境未确认前不释放执行槽（本协程即执行槽）。
@@ -329,7 +374,7 @@ class BoundedTaskScheduler:
     # ---- 平台清理循环 ---------------------------------------------------
 
     async def _cleanup_loop(self) -> None:
-        """删除重试、留存淘汰与产物过期清理（不占任务预算）。"""
+        """删除重试、留存淘汰与产物过期清理（不占任务预算，D7/D12/D13）。"""
         while True:
             await asyncio.sleep(self._config.cleanup_retry_interval_seconds)
             for sandbox_id in list(self._deletion_retries):
@@ -340,6 +385,9 @@ class BoundedTaskScheduler:
             if purge is not None:
                 with contextlib.suppress(Exception):
                     await purge()
+            if self._periodic_cleanup is not None:
+                with contextlib.suppress(Exception):
+                    await self._periodic_cleanup()
 
     @property
     def deletion_retries(self) -> set[str]:
@@ -358,7 +406,8 @@ class BoundedTaskScheduler:
             payload=payload,
         )
         await self._store.append_event(event)
-        await self._events.emit(event)
+        with contextlib.suppress(Exception):
+            await self._events.emit(event)  # 广播尽力而为（可凭日志回放）
 
     async def _publish_terminal_locked(
         self,
@@ -385,7 +434,8 @@ class BoundedTaskScheduler:
             ),
         )
         await self._store.append_event(event)
-        await self._events.emit(event)
+        with contextlib.suppress(Exception):
+            await self._events.emit(event)  # 广播尽力而为（可凭日志回放）
         await self._store.save(
             TaskSnapshot(
                 task_id=entry.task_id,

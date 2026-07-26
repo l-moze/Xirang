@@ -158,3 +158,26 @@ class TestIdempotency:
     async def test_unknown_key(self) -> None:
         store = make_store(FakeClock())
         assert await store.get_idempotent_task("nope") is None
+
+    async def test_purge_reclaims_expired_locks(self) -> None:
+        # 幂等锁字典不得随键无界增长：过期键及其未持有的锁被回收。
+        clock = FakeClock()
+        store = make_store(clock, idempotency_key_ttl_seconds=100)
+        store.idempotency_guard("k1")  # 创建锁
+        await store.remember_idempotency("k1", "task-a")
+        assert "k1" in store._idempotency_locks  # noqa: SLF001
+        clock.advance(101)
+        await store.purge_expired()
+        assert "k1" not in store._idempotency_locks  # noqa: SLF001
+        assert await store.get_idempotent_task("k1") is None
+
+    async def test_purge_keeps_held_lock(self) -> None:
+        # 正在被持有的锁绝不回收，即使键已过期。
+        clock = FakeClock()
+        store = make_store(clock, idempotency_key_ttl_seconds=100)
+        lock = store.idempotency_guard("k1")
+        await store.remember_idempotency("k1", "task-a")
+        clock.advance(101)
+        async with lock:  # 持有中
+            await store.purge_expired()
+            assert "k1" in store._idempotency_locks  # noqa: SLF001

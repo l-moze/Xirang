@@ -27,8 +27,17 @@ class XirangConfig:
     shutdown_timeout_seconds: float = 20.0
 
     # D5 LLM
+    llm_model: str = ""
+    llm_api_key: str = ""
+    llm_base_url: str = ""
     llm_call_timeout_seconds: int = 120
     llm_max_retries: int = 3
+    llm_retry_base_delay_seconds: float = 1.0
+    # 能力开关：第三方兼容端点可能不支持这些参数；显式配置决定是否发送，
+    # 不在运行时静默吞掉参数错误（D5）。
+    llm_send_strict: bool = True
+    llm_send_parallel_tool_calls: bool = True
+    llm_send_store: bool = False
 
     # D7 工作区
     workspace_zip_max_bytes: int = 20 * MIB
@@ -75,8 +84,31 @@ class XirangConfig:
 
 
 def load_config() -> XirangConfig:
-    """加载配置。M0 仅返回默认值；环境覆盖机制随实现里程碑落地。"""
-    return XirangConfig()
+    """加载配置：LLM 凭据从环境读取，其余用已确定的默认值（D5）。
+
+    凭据只存在于控制面进程环境，不写入代码或日志（D8/D10）。
+    """
+    import os
+
+    def _bool(name: str, default: bool) -> bool:
+        raw = os.environ.get(name)
+        if raw is None:
+            return default
+        value = raw.strip().lower()
+        if value in {"1", "true", "yes", "on"}:
+            return True
+        if value in {"0", "false", "no", "off"}:
+            return False
+        raise ValueError(f"{name} must be a boolean value")
+
+    return XirangConfig(
+        llm_model=os.environ.get("XIRANG_LLM_MODEL", ""),
+        llm_api_key=os.environ.get("XIRANG_LLM_API_KEY", ""),
+        llm_base_url=os.environ.get("XIRANG_LLM_BASE_URL", ""),
+        llm_send_strict=_bool("XIRANG_LLM_SEND_STRICT", True),
+        llm_send_parallel_tool_calls=_bool("XIRANG_LLM_SEND_PARALLEL_TOOL_CALLS", True),
+        llm_send_store=_bool("XIRANG_LLM_SEND_STORE", False),
+    )
 
 
 def validate_startup(config: XirangConfig) -> None:

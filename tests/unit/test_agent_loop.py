@@ -7,7 +7,13 @@ import json
 
 import pytest
 
-from tests.fixtures.fake_llm import bash_response, finish_response, text_response, tool_call
+from tests.fixtures.fake_llm import (
+    BlockingLLMAdapter,
+    bash_response,
+    finish_response,
+    text_response,
+    tool_call,
+)
 from tests.fixtures.fake_llm import response as llm_response
 from tests.fixtures.fake_runtime import FakeWorkspaceStore
 from tests.fixtures.fake_sandbox import BlockUntilStop, FakeSandboxBackend, ok_observation
@@ -191,6 +197,33 @@ class TestErrors:
 
 
 class TestCancellation:
+    async def test_cancel_during_llm_request_stops_waiting_and_closes_task(self) -> None:
+        llm = BlockingLLMAdapter(finish_response("never returned"))
+        harness = make_harness([], llm=llm)
+        run_task = asyncio.create_task(harness.run())
+        await llm.started.wait()
+
+        assert await harness.runner.cancel() is True
+        result = await asyncio.wait_for(run_task, timeout=1)
+
+        assert result.status is TaskStatus.CANCELLED
+        assert result.termination_reason is TerminationReason.CANCELLED_BY_USER
+        assert llm.calls == 1
+        assert llm.cancelled is True
+
+    async def test_outer_cancellation_during_llm_request_cleans_up_request(self) -> None:
+        llm = BlockingLLMAdapter(finish_response("never returned"))
+        harness = make_harness([], llm=llm)
+        run_task = asyncio.create_task(harness.run())
+        await llm.started.wait()
+
+        run_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run_task
+
+        assert llm.calls == 1
+        assert llm.cancelled is True
+
     async def test_cancel_during_exec_records_cancelled_observation(self) -> None:
         sandbox = FakeSandboxBackend()
         sandbox.program(BlockUntilStop())
@@ -295,8 +328,9 @@ class TestStopFailure:
         assert obs[0].status is ObservationStatus.CANCELLED
         assert sandbox.removed  # 环境经强制销毁确认停止
 
-    async def test_cancel_event_emit_failure_does_not_block_stop(self) -> None:
-        # 事件写入失败不得阻断停止请求（审计 5.1）。
+    async def test_cancel_event_broadcast_failure_does_not_block_stop(self) -> None:
+        # 广播尽力而为（D10）：sink 故障不阻断取消、不阻断停止请求；
+        # EventLog（TaskStore）仍完整记录 task.cancelling。
         sandbox = FakeSandboxBackend()
         sandbox.program(BlockUntilStop())
         harness = make_harness([bash_response("sleep 100", call_id="c1")], sandbox=sandbox)
@@ -304,20 +338,19 @@ class TestStopFailure:
         while not sandbox.exec_log:
             await asyncio.sleep(0)
 
-        original_emit = harness.sink.emit
-
         async def failing_emit(event: object) -> None:
-            if getattr(event, "type", None) is EventType.TASK_CANCELLING:
-                raise RuntimeError("event sink down")
-            await original_emit(event)  # type: ignore[arg-type]
+            raise RuntimeError("event sink down")
 
         harness.sink.emit = failing_emit  # type: ignore[method-assign]
-        with pytest.raises(RuntimeError):
-            await harness.runner.cancel()
+        assert await harness.runner.cancel() is True  # 广播失败不上抛
         assert sandbox.stopped  # 停止请求仍然发出
         result = await asyncio.wait_for(run_task, timeout=2)
         assert isinstance(result, AgentRunResult)
         assert result.status is TaskStatus.CANCELLED
+        # EventLog 是强制步骤：取消与终态事件都已入日志。
+        types = [e.type for e in harness.store.events]
+        assert EventType.TASK_CANCELLING in types
+        assert EventType.TASK_TERMINAL in types
 
 
 class TestDeferredTermination:
