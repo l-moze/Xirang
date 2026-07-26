@@ -12,7 +12,7 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 
 ## 当前阶段
 
-仓库目前处于设计完成、实现尚未开始的阶段，已建立产品规格、MVP 技术设计、后续扩展边界和 Agent 协作规范。
+M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace 与 M4 平台闭环（调度/API/SSE/生命周期）已落地并完成各自验证；下一阶段是 M5 真实 LLM 接入与 E2E 验收。已建立产品规格、MVP 技术设计、后续扩展边界和 Agent 协作规范。
 
 [spec.md](./spec.md) 是当前项目唯一的产品规格；技术调研用于提供参考，不替代产品规格。
 
@@ -41,10 +41,11 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 uv sync --locked
 ```
 
-统一验证入口（跨平台，聚合 Ruff lint、Ruff format 检查、mypy 与单元测试）：
+统一验证入口（跨平台，聚合 Ruff lint、Ruff format 检查、mypy、单元测试与非 Docker 集成测试；加 `--docker` 追加 Docker 集成测试，Docker 不可用时显式失败而不是跳过）：
 
 ```bash
 uv run python scripts/verify.py
+uv run python scripts/verify.py --docker
 ```
 
 等价的单条命令：
@@ -54,6 +55,13 @@ uv run ruff check backend tests
 uv run ruff format --check backend tests
 uv run mypy backend
 uv run pytest tests/unit -q
+```
+
+Docker 集成测试（需本机 Docker Desktop 与已构建的沙箱镜像）：
+
+```bash
+docker build -t xirang-sandbox:dev sandbox/
+uv run pytest tests/integration -q -m docker
 ```
 
 ## 后续方向

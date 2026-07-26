@@ -62,13 +62,31 @@ def _default_now() -> str:
 
 @dataclass(frozen=True, slots=True)
 class AgentRunResult:
-    """一次任务执行的终态结果。"""
+    """一次任务执行的已公开终态结果。"""
 
     status: TaskStatus
     termination_reason: TerminationReason
     final_message: str | None
     error: str | None
     artifact_available: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CleanupPending:
+    """停止与强制销毁均未确认：终态延迟发布（D4"停止确认优先"）。
+
+    任务保持非终态（公开 status 仍为 running、termination_pending=true），
+    由平台清理器调用 `resolve_pending_termination()` 重试确认后发布。
+    """
+
+    intended_status: TaskStatus
+    intended_reason: TerminationReason
+    final_message: str | None
+    error: str | None
+    artifact_available: bool
+
+
+AgentRunOutcome = AgentRunResult | CleanupPending
 
 
 class AgentRunner:
@@ -86,6 +104,7 @@ class AgentRunner:
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], str] = _default_now,
         first_event_id: int = 1,
+        event_ids: Callable[[], int] | None = None,
     ) -> None:
         self._config = config
         self._llm = llm
@@ -95,7 +114,11 @@ class AgentRunner:
         self._events = events
         self._clock = clock
         self._now = now
+        # 事件 ID 每任务单调（M4 装配决策）：默认内部计数器；组合根注入
+        # 任务级分配器后，task.created、Runner 与取消路径共用一个序列。
         self._next_event_id = first_event_id
+        self._event_ids = event_ids or self._default_event_id
+        self._last_event_id: int | None = None
         self._dispatcher = ToolDispatcher(sandbox)
         self._context = ContextBuilder(config)
         self._budget = BudgetTracker(config, clock)  # run() 开始时重建以对齐起始时刻
@@ -105,19 +128,28 @@ class AgentRunner:
         self._sandbox_stopped = False
         self._created_at: str | None = None
         self._started_at: str | None = None
+        self._pending: CleanupPending | None = None
+        self._precancelled = False
 
     async def cancel(self) -> bool:
-        """请求取消；接受时记录取消事件并请求停止沙箱执行。"""
+        """请求取消；接受时记录取消事件并请求停止沙箱执行。
+
+        run() 尚未启动时登记预取消（返回 True），run() 启动后立即生效，
+        消除调度器"分配 Runner 之后、run 启动之前"的取消丢失窗口。
+        """
         state = self._state
         if state is None:
-            return False
+            self._precancelled = True
+            return True
         accepted = await state.request_cancel()
         if accepted:
-            await self._emit(EventType.TASK_CANCELLING, TaskCancellingPayload())
-            # 尽力请求停止；失败不在此升级——终态路径会重试并在仍失败时
-            # 以 cleanup_error 收口，绝不把"停止失败"当成"已停止"。
-            with contextlib.suppress(XirangError):
-                await self._stop_sandbox()
+            try:
+                await self._emit(EventType.TASK_CANCELLING, TaskCancellingPayload())
+            finally:
+                # 事件写入失败不得阻断资源停止请求；停止失败不在此升级——
+                # 终态路径会重试、强制销毁，仍无法确认时转入 cleanup_pending。
+                with contextlib.suppress(XirangError):
+                    await self._stop_sandbox()
         return accepted
 
     async def run(
@@ -127,8 +159,8 @@ class AgentRunner:
         sandbox_id: str,
         *,
         created_at: str | None = None,
-    ) -> AgentRunResult:
-        """执行任务直至终态；沙箱由调用方创建并传入。"""
+    ) -> AgentRunOutcome:
+        """执行任务直至公开终态或转入延迟终态；沙箱由调用方创建并传入。"""
         if self._state is not None:
             raise RuntimeError("AgentRunner 是单任务单次使用的")
         self._task_id = task_id
@@ -140,6 +172,9 @@ class AgentRunner:
         self._budget = budget
         await self._state.start()
         await self._emit(EventType.TASK_STARTED, TaskStartedPayload())
+        if self._precancelled:
+            await self._state.request_cancel()
+            await self._emit(EventType.TASK_CANCELLING, TaskCancellingPayload())
         await self._save_snapshot(TaskStatus.RUNNING, None, None, None, False)
         try:
             return await self._loop(task_text)
@@ -154,7 +189,7 @@ class AgentRunner:
 
     # ---- 主循环 -------------------------------------------------------
 
-    async def _loop(self, task_text: str) -> AgentRunResult:
+    async def _loop(self, task_text: str) -> AgentRunOutcome:
         assert self._state is not None
         state = self._state
         budget = self._budget
@@ -280,16 +315,23 @@ class AgentRunner:
                     raise
                 # 取消触发的容器停止导致执行失败：走 cancelled 回填。
         else:
-            # 取消先到：请求停止沙箱；只有停止确认成功才继续等待执行退出。
+            # 取消先到：请求停止沙箱；停止失败则升级强制销毁（D9）。
+            # 只有环境确认停止后才等待执行退出并记录 cancelled。
             try:
                 await self._stop_sandbox()
-            except XirangError as exc:
-                # 无法确认执行已停止：不得无限等待，也不得伪造 Observation，
-                # 按平台错误收口（终态路径会再次尝试停止并升级 cleanup_error）。
-                exec_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, SandboxError):
-                    await exec_task
-                raise SandboxError(f"cannot confirm sandbox stopped after cancel: {exc}") from exc
+            except XirangError as stop_exc:
+                try:
+                    await self._force_destroy()
+                except XirangError as destroy_exc:
+                    # 无法确认执行已停止：不得无限等待，也不得伪造 Observation，
+                    # 按平台错误收口（终态路径会再次尝试并升级 cleanup_error）。
+                    exec_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, SandboxError):
+                        await exec_task
+                    raise SandboxError(
+                        f"cannot confirm sandbox stopped after cancel: "
+                        f"stop failed ({stop_exc}), destroy failed ({destroy_exc})"
+                    ) from destroy_exc
             # 容器被停止导致的执行失败是取消路径的预期结果。
             with contextlib.suppress(SandboxError):
                 await exec_task
@@ -305,7 +347,7 @@ class AgentRunner:
 
     # ---- 终态收口 -----------------------------------------------------
 
-    async def _finalize_success(self, final_message: str) -> AgentRunResult:
+    async def _finalize_success(self, final_message: str) -> AgentRunOutcome:
         """finalizing：导出产物后交由终态路径停止环境；两项均成功才提交 succeeded。"""
         assert self._task_id is not None and self._sandbox_id is not None
         try:
@@ -320,7 +362,7 @@ class AgentRunner:
             artifact_available=True,
         )
 
-    async def _terminal_cancelled(self) -> AgentRunResult:
+    async def _terminal_cancelled(self) -> AgentRunOutcome:
         return await self._terminal(
             TaskStatus.CANCELLED, TerminationReason.CANCELLED_BY_USER, None, None
         )
@@ -333,24 +375,141 @@ class AgentRunner:
         error: str | None,
         *,
         artifact_available: bool = False,
-    ) -> AgentRunResult:
-        """公开终态：环境确认停止后才写终态；停止失败升级为 cleanup_error。"""
+    ) -> AgentRunOutcome:
+        """按"停止确认优先"收口（D4）：环境确认停止后才发布公开终态。
+
+        - stop 成功：正常发布。
+        - stop 失败、强制销毁确认：立即发布——非成功意图保留原始终止原因
+          并附加清理诊断；成功意图因收口不洁降级 failed/cleanup_error。
+        - 双失败、状态未确认：转入内部 cleanup_pending，不写终态、不发
+          task.terminal，返回 CleanupPending 交平台清理器重试确认。
+        """
         assert self._state is not None
         try:
             await self._stop_sandbox()
-        except XirangError as exc:
-            # 不得在无法确认环境已停止时公开原终态：按平台清理失败收口，
-            # 保留原始终止信息供诊断。真实环境的强制销毁与兜底重试属 M2/M4。
-            stop_error = f"sandbox stop failed: {exc}"
-            error = (
-                f"{error}; {stop_error}"
-                if error
-                else (f"original termination was {status.value}/{reason.value}; {stop_error}")
+        except XirangError as stop_exc:
+            try:
+                await self._force_destroy()
+            except XirangError as destroy_exc:
+                return await self._defer_termination(
+                    status,
+                    reason,
+                    final_message,
+                    error,
+                    artifact_available,
+                    stop_exc,
+                    destroy_exc,
+                )
+            diag = f"sandbox stop failed ({stop_exc}); container force-destroyed"
+            status, reason, final_message, error = self._dirty_stop_policy(
+                status, reason, final_message, error, diag
             )
-            status = TaskStatus.FAILED
-            reason = TerminationReason.CLEANUP_ERROR
-            final_message = None
-        await self._state.set_terminal(status, reason)
+        return await self._publish_terminal(
+            status, reason, final_message, error, artifact_available
+        )
+
+    @staticmethod
+    def _dirty_stop_policy(
+        status: TaskStatus,
+        reason: TerminationReason,
+        final_message: str | None,
+        error: str | None,
+        diag: str,
+    ) -> tuple[TaskStatus, TerminationReason, str | None, str | None]:
+        """停止异常但环境已确认停止时的发布语义（D4）。"""
+        if status is TaskStatus.SUCCEEDED:
+            # 成功是质量承诺：收口不洁降级 cleanup_error，原始意图入诊断。
+            merged = f"original termination was {status.value}/{reason.value}; {diag}"
+            merged = f"{error}; {merged}" if error else merged
+            return TaskStatus.FAILED, TerminationReason.CLEANUP_ERROR, None, merged
+        # 非成功意图保留原始终止原因，信息量优先。
+        return status, reason, final_message, f"{error}; {diag}" if error else diag
+
+    async def _defer_termination(
+        self,
+        status: TaskStatus,
+        reason: TerminationReason,
+        final_message: str | None,
+        error: str | None,
+        artifact_available: bool,
+        stop_exc: XirangError,
+        destroy_exc: XirangError,
+    ) -> CleanupPending:
+        """双失败：环境状态未确认，终态延迟发布（不伪装成已终止）。"""
+        assert self._state is not None
+        diag = (
+            f"sandbox stop failed ({stop_exc}); force destroy failed ({destroy_exc}): "
+            "environment state unconfirmed, termination deferred to platform cleanup"
+        )
+        if status is TaskStatus.SUCCEEDED:
+            diag = f"original termination was {status.value}/{reason.value}; {diag}"
+            status, reason, final_message = (
+                TaskStatus.FAILED,
+                TerminationReason.CLEANUP_ERROR,
+                None,
+            )
+        error = f"{error}; {diag}" if error else diag
+        pending = CleanupPending(
+            intended_status=status,
+            intended_reason=reason,
+            final_message=final_message,
+            error=error,
+            artifact_available=artifact_available,
+        )
+        self._pending = pending
+        await self._state.enter_cleanup_pending()
+        # 公开状态保持 running + termination_pending，不写终态、不发终态事件。
+        await self._save_snapshot(
+            TaskStatus.RUNNING,
+            None,
+            None,
+            error,
+            artifact_available,
+            termination_pending=True,
+        )
+        return pending
+
+    async def resolve_pending_termination(self) -> AgentRunOutcome:
+        """平台清理器重试入口：环境停止确认后发布延迟终态。"""
+        pending = self._pending
+        if pending is None:
+            raise RuntimeError("没有待确认的延迟终态")
+        try:
+            await self._stop_sandbox()
+        except XirangError:
+            try:
+                await self._force_destroy()
+            except XirangError:
+                return pending  # 仍未确认：保持 cleanup_pending
+        self._pending = None
+        return await self._publish_terminal(
+            pending.intended_status,
+            pending.intended_reason,
+            pending.final_message,
+            pending.error,
+            pending.artifact_available,
+        )
+
+    async def _publish_terminal(
+        self,
+        status: TaskStatus,
+        reason: TerminationReason,
+        final_message: str | None,
+        error: str | None,
+        artifact_available: bool,
+    ) -> AgentRunResult:
+        """环境已确认停止后的终态发布：写状态、发唯一终态事件、存快照。"""
+        assert self._state is not None
+        if not await self._state.set_terminal(status, reason):
+            # 终态已被并发路径写入：不重复发布终态事件与快照（写入者负责发布）。
+            assert self._state.termination_reason is not None
+            return AgentRunResult(
+                status=self._state.status,
+                termination_reason=self._state.termination_reason,
+                final_message=None,
+                error=error,
+                artifact_available=artifact_available,
+            )
         await self._emit(
             EventType.TASK_TERMINAL,
             TaskTerminalPayload(
@@ -377,18 +536,30 @@ class AgentRunner:
         await self._sandbox.stop(self._sandbox_id)
         self._sandbox_stopped = True
 
+    async def _force_destroy(self) -> None:
+        """停止失败后的升级手段：强制销毁容器（D9/D12），成功即视为已停止。"""
+        assert self._sandbox_id is not None
+        await self._sandbox.remove(self._sandbox_id)
+        self._sandbox_stopped = True
+
     # ---- 事件与快照 ---------------------------------------------------
+
+    def _default_event_id(self) -> int:
+        value = self._next_event_id
+        self._next_event_id += 1
+        return value
 
     async def _emit(self, event_type: EventType, payload: EventPayload) -> None:
         assert self._task_id is not None
+        event_id = self._event_ids()
         event = Event(
-            event_id=self._next_event_id,
+            event_id=event_id,
             task_id=self._task_id,
             type=event_type,
             timestamp=self._now(),
             payload=payload,
         )
-        self._next_event_id += 1
+        self._last_event_id = event_id
         await self._store.append_event(event)
         await self._events.emit(event)
 
@@ -435,6 +606,8 @@ class AgentRunner:
         final_message: str | None,
         error: str | None,
         artifact_available: bool,
+        *,
+        termination_pending: bool = False,
     ) -> None:
         assert self._task_id is not None
         finished = status is not TaskStatus.RUNNING
@@ -450,6 +623,7 @@ class AgentRunner:
                 error=error,
                 usage=self._budget.usage(),
                 artifact_available=artifact_available,
-                last_event_id=self._next_event_id - 1,
+                last_event_id=self._last_event_id,
+                termination_pending=termination_pending,
             )
         )

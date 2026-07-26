@@ -23,6 +23,8 @@ class XirangConfig:
     max_concurrent_tasks: int = 2
     max_queued_tasks: int = 16
     docker_thread_pool_size: int = 4
+    cleanup_retry_interval_seconds: float = 5.0
+    shutdown_timeout_seconds: float = 20.0
 
     # D5 LLM
     llm_call_timeout_seconds: int = 120
@@ -33,8 +35,13 @@ class XirangConfig:
     workspace_unpacked_max_bytes: int = 100 * MIB
     workspace_max_files: int = 10_000
     workspace_single_file_max_bytes: int = 20 * MIB
+    workspace_transfer_timeout_seconds: int = 120
+    artifact_retention_seconds: int = 24 * 3600
 
     # D8 容器
+    sandbox_image: str = "xirang-sandbox:dev"
+    sandbox_instance_id: str = "xirang-default"
+    sandbox_stop_timeout_seconds: int = 10
     sandbox_uid: int = 10_001
     sandbox_gid: int = 10_001
     sandbox_memory_bytes: int = 512 * MIB
@@ -73,5 +80,8 @@ def load_config() -> XirangConfig:
 
 
 def validate_startup(config: XirangConfig) -> None:
-    """启动自检占位：真实校验（Docker、镜像、tmpfs 限制等）由 M2/M4 填充。"""
-    raise NotImplementedError("启动自检在 M2/M4 实现")
+    """启动自检：M2 校验 Docker 与沙箱镜像；工作区/调度部分由 M4 汇总。"""
+    # 延迟导入避免 config（最内层）对 sandbox 包的静态依赖环。
+    from xirang.sandbox.backend import validate_sandbox_environment
+
+    validate_sandbox_environment(config)

@@ -1,9 +1,6 @@
 # Local agent state
 /.workbuddy/
 
-# Local sandbox
-/sandbox/
-
 # Python
 __pycache__/
 *.py[cod]

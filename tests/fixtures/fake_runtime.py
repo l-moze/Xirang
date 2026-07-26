@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from xirang.contracts.events import Event
@@ -51,8 +52,11 @@ class FakeWorkspaceStore:
 
     def __init__(self, export_error: WorkspaceError | None = None) -> None:
         self.export_error = export_error
+        self.inject_error: Exception | None = None
         self.staged: list[tuple[str, Path | None]] = []
         self.injected: list[tuple[str, str]] = []
+        self.inject_started = asyncio.Event()
+        self.inject_gate: asyncio.Event | None = None
         self.exported: list[tuple[str, str]] = []
         self.cleaned: list[str] = []
 
@@ -60,6 +64,11 @@ class FakeWorkspaceStore:
         self.staged.append((task_id, archive_path))
 
     async def inject(self, task_id: str, sandbox_id: str) -> None:
+        self.inject_started.set()
+        if self.inject_gate is not None:
+            await self.inject_gate.wait()
+        if self.inject_error is not None:
+            raise self.inject_error
         self.injected.append((task_id, sandbox_id))
 
     async def export(self, task_id: str, sandbox_id: str) -> Path:

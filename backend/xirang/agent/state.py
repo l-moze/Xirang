@@ -53,15 +53,25 @@ class TaskState:
             self.status = TaskStatus.RUNNING
 
     async def request_cancel(self) -> bool:
-        """请求取消。已进入 finalizing 或终态时拒绝；重复取消不重复生效。"""
+        """请求取消。已进入 finalizing、cleanup_pending 或终态时拒绝；重复取消不重复生效。"""
         async with self._lock:
-            if self.is_terminal or self.phase is TaskPhase.FINALIZING:
+            if self.is_terminal or self.phase in (
+                TaskPhase.FINALIZING,
+                TaskPhase.CLEANUP_PENDING,
+            ):
                 return False
             if self.phase is TaskPhase.CANCELLING:
                 return False
             self.phase = TaskPhase.CANCELLING
             self._cancel_event.set()
             return True
+
+    async def enter_cleanup_pending(self) -> None:
+        """停止与强制销毁均未确认：转入内部清理阶段，终态延迟发布（D4）。"""
+        async with self._lock:
+            if self.is_terminal:
+                raise RuntimeError(f"任务 {self.task_id} 已终态，不能进入 cleanup_pending")
+            self.phase = TaskPhase.CLEANUP_PENDING
 
     async def begin_finalize(self) -> bool:
         """接受有效 finish 后进入 finalizing；已在取消或终态时拒绝。"""

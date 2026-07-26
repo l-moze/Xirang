@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from tests.fixtures.fake_llm import bash_response, finish_response, text_response, tool_call
 from tests.fixtures.fake_llm import response as llm_response
 from tests.fixtures.fake_runtime import FakeWorkspaceStore
 from tests.fixtures.fake_sandbox import BlockUntilStop, FakeSandboxBackend, ok_observation
 from tests.unit.harness import Harness, make_harness
+from xirang.agent.loop import AgentRunResult, CleanupPending
 from xirang.contracts.events import EventType, ToolObservationPayload
 from xirang.contracts.exceptions import (
     LLMError,
@@ -245,31 +248,37 @@ class TestCancellation:
 
 
 class TestStopFailure:
-    """stop 失败不得被当成"已停止"：终态必须升级为 cleanup_error（审计 P0）。"""
+    """停止确认优先（D4 裁决）：环境确认停止后才发布终态。"""
 
-    async def test_stop_failure_escalates_finish_to_cleanup_error(self) -> None:
+    async def test_success_intent_with_dirty_stop_degrades_to_cleanup_error(self) -> None:
         harness = make_harness([finish_response("done")])
         harness.sandbox.stop_error = SandboxError("docker stop failed")
         result = await harness.run()
+        assert isinstance(result, AgentRunResult)
         assert result.status is TaskStatus.FAILED
         assert result.termination_reason is TerminationReason.CLEANUP_ERROR
         assert result.final_message is None
         assert result.error is not None and "docker stop failed" in result.error
+        # 终态公开前已通过强制销毁确认环境停止。
+        assert harness.sandbox.removed == [harness.sandbox_id]
+        assert "force-destroyed" in result.error
 
-    async def test_stop_failure_escalates_limit_terminal(self) -> None:
+    async def test_non_success_intent_keeps_original_reason_after_destroy(self) -> None:
+        # 非成功意图（limit_exceeded/token_budget）经强制销毁确认后保留原始原因。
         harness = make_harness(
             [bash_response("ls", prompt_tokens=300, completion_tokens=0)],
             token_soft_limit=100,
         )
         harness.sandbox.stop_error = SandboxError("stop broken")
         result = await harness.run()
-        assert result.status is TaskStatus.FAILED
-        assert result.termination_reason is TerminationReason.CLEANUP_ERROR
-        # 原始终止信息保留在可诊断错误中。
-        assert result.error is not None and "token_budget" in result.error
+        assert isinstance(result, AgentRunResult)
+        assert result.status is TaskStatus.LIMIT_EXCEEDED
+        assert result.termination_reason is TerminationReason.TOKEN_BUDGET
+        assert result.error is not None and "stop broken" in result.error
+        assert harness.sandbox.removed == [harness.sandbox_id]
 
-    async def test_cancel_with_stop_failure_terminates_without_hang(self) -> None:
-        # stop 失败且执行不退出：不得永久等待，也不得伪造 cancelled Observation。
+    async def test_cancel_stop_fails_destroy_confirms_cancelled(self) -> None:
+        # stop 失败但强制销毁确认停止：保留 cancelled Observation 与 cancelled 终态。
         sandbox = FakeSandboxBackend()
         sandbox.program(BlockUntilStop())
         sandbox.stop_error = SandboxError("stop rejected")
@@ -279,7 +288,122 @@ class TestStopFailure:
             await asyncio.sleep(0)
         assert await harness.runner.cancel() is True
         result = await asyncio.wait_for(run_task, timeout=2)
+        assert isinstance(result, AgentRunResult)
+        assert result.status is TaskStatus.CANCELLED
+        obs = observation_events(harness)
+        assert [o.tool_call_id for o in obs] == ["c1"]
+        assert obs[0].status is ObservationStatus.CANCELLED
+        assert sandbox.removed  # 环境经强制销毁确认停止
+
+    async def test_cancel_event_emit_failure_does_not_block_stop(self) -> None:
+        # 事件写入失败不得阻断停止请求（审计 5.1）。
+        sandbox = FakeSandboxBackend()
+        sandbox.program(BlockUntilStop())
+        harness = make_harness([bash_response("sleep 100", call_id="c1")], sandbox=sandbox)
+        run_task = asyncio.create_task(harness.run())
+        while not sandbox.exec_log:
+            await asyncio.sleep(0)
+
+        original_emit = harness.sink.emit
+
+        async def failing_emit(event: object) -> None:
+            if getattr(event, "type", None) is EventType.TASK_CANCELLING:
+                raise RuntimeError("event sink down")
+            await original_emit(event)  # type: ignore[arg-type]
+
+        harness.sink.emit = failing_emit  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError):
+            await harness.runner.cancel()
+        assert sandbox.stopped  # 停止请求仍然发出
+        result = await asyncio.wait_for(run_task, timeout=2)
+        assert isinstance(result, AgentRunResult)
+        assert result.status is TaskStatus.CANCELLED
+
+
+class TestDeferredTermination:
+    """双失败：终态延迟发布，任务保持非终态，清理确认后才公开（裁决核心）。"""
+
+    async def test_double_failure_defers_terminal(self) -> None:
+        harness = make_harness([finish_response("done")])
+        harness.sandbox.stop_error = SandboxError("stop broken")
+        harness.sandbox.remove_error = SandboxError("remove broken")
+        outcome = await harness.run()
+        assert isinstance(outcome, CleanupPending)
+        # 成功意图收口不洁：延迟意图为 failed/cleanup_error。
+        assert outcome.intended_status is TaskStatus.FAILED
+        assert outcome.intended_reason is TerminationReason.CLEANUP_ERROR
+        assert outcome.error is not None and "unconfirmed" in outcome.error
+        # 不发布终态事件；公开快照保持 running + termination_pending。
+        assert EventType.TASK_TERMINAL not in [e.type for e in harness.sink.events]
+        snapshot = await harness.store.get(harness.task_id)
+        assert snapshot is not None
+        assert snapshot.status is TaskStatus.RUNNING
+        assert snapshot.termination_pending is True
+        assert snapshot.finished_at is None
+
+    async def test_resolve_publishes_deferred_terminal_once_confirmed(self) -> None:
+        harness = make_harness([finish_response("done")])
+        harness.sandbox.stop_error = SandboxError("stop broken")
+        harness.sandbox.remove_error = SandboxError("remove broken")
+        outcome = await harness.run()
+        assert isinstance(outcome, CleanupPending)
+
+        # 清理器重试但环境仍未确认：保持 pending，不发终态。
+        still_pending = await harness.runner.resolve_pending_termination()
+        assert isinstance(still_pending, CleanupPending)
+        assert EventType.TASK_TERMINAL not in [e.type for e in harness.sink.events]
+
+        # 环境恢复可停止：确认后发布延迟终态，终态事件只产生一次。
+        harness.sandbox.stop_error = None
+        harness.sandbox.remove_error = None
+        result = await harness.runner.resolve_pending_termination()
+        assert isinstance(result, AgentRunResult)
         assert result.status is TaskStatus.FAILED
         assert result.termination_reason is TerminationReason.CLEANUP_ERROR
+        terminal_events = [e for e in harness.sink.events if e.type is EventType.TASK_TERMINAL]
+        assert len(terminal_events) == 1
+        snapshot = await harness.store.get(harness.task_id)
+        assert snapshot is not None
+        assert snapshot.status is TaskStatus.FAILED
+        assert snapshot.termination_pending is False
+
+    async def test_cancel_double_failure_defers_then_publishes_original_reason(self) -> None:
+        # 取消 + 双失败：不挂起、不伪造 Observation；确认后保留原始 sandbox_error。
+        sandbox = FakeSandboxBackend()
+        sandbox.program(BlockUntilStop())
+        sandbox.stop_error = SandboxError("stop rejected")
+        sandbox.remove_error = SandboxError("remove rejected")
+        harness = make_harness([bash_response("sleep 100", call_id="c1")], sandbox=sandbox)
+        run_task = asyncio.create_task(harness.run())
+        while not sandbox.exec_log:
+            await asyncio.sleep(0)
+        assert await harness.runner.cancel() is True
+        outcome = await asyncio.wait_for(run_task, timeout=2)
+        assert isinstance(outcome, CleanupPending)
+        assert outcome.intended_status is TaskStatus.FAILED
+        assert outcome.intended_reason is TerminationReason.SANDBOX_ERROR
         assert observation_events(harness) == []  # 无法确认结果时不伪造 Observation
-        assert len(sandbox.stopped) >= 2  # 取消与终态路径都尝试过停止
+        assert EventType.TASK_TERMINAL not in [e.type for e in harness.sink.events]
+
+        sandbox.stop_error = None
+        sandbox.remove_error = None
+        result = await harness.runner.resolve_pending_termination()
+        assert isinstance(result, AgentRunResult)
+        assert result.status is TaskStatus.FAILED
+        assert result.termination_reason is TerminationReason.SANDBOX_ERROR
+
+    async def test_cancel_rejected_during_cleanup_pending(self) -> None:
+        harness = make_harness([finish_response("done")])
+        harness.sandbox.stop_error = SandboxError("stop broken")
+        harness.sandbox.remove_error = SandboxError("remove broken")
+        outcome = await harness.run()
+        assert isinstance(outcome, CleanupPending)
+        # 执行活动已结束，cleanup_pending 阶段不再接受取消。
+        assert await harness.runner.cancel() is False
+
+    async def test_resolve_without_pending_is_an_error(self) -> None:
+        harness = make_harness([finish_response("done")])
+        result = await harness.run()
+        assert isinstance(result, AgentRunResult)
+        with pytest.raises(RuntimeError):
+            await harness.runner.resolve_pending_termination()

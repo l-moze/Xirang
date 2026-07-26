@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from tests.fixtures.fake_llm import FakeLLMAdapter
 from tests.fixtures.fake_runtime import FakeWorkspaceStore, MemoryTaskStore, RecordingEventSink
 from tests.fixtures.fake_sandbox import FakeSandboxBackend
-from xirang.agent.loop import AgentRunner, AgentRunResult
+from xirang.agent.loop import AgentRunner, AgentRunOutcome
 from xirang.config import XirangConfig
 from xirang.contracts.ports import LLMResult
 
@@ -38,7 +38,7 @@ class Harness:
     task_id: str = "task-1"
     sandbox_id: str = field(default="sandbox-task-1")
 
-    async def run(self, task_text: str = "do the thing") -> AgentRunResult:
+    async def run(self, task_text: str = "do the thing") -> AgentRunOutcome:
         return await self.runner.run(self.task_id, task_text, self.sandbox_id)
 
 

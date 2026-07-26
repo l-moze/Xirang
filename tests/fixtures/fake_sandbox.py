@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import tarfile
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 from xirang.contracts.events import Observation
 from xirang.contracts.exceptions import SandboxError
@@ -46,6 +49,13 @@ class FakeSandboxBackend:
         self.removed: list[str] = []
         self.exec_log: list[tuple[str, str, str]] = []
         self.stop_error: Exception | None = None  # 设置后 stop() 失败且不解除阻塞
+        self.remove_error: Exception | None = None  # 设置后 remove() 同样失败
+        self.injected: list[tuple[str, list[str]]] = []
+        self.workspace_files: dict[str, bytes] = {}  # get_workspace 的导出内容
+        self.export_error: Exception | None = None  # 设置后 get_workspace 失败
+        self.create_gate: asyncio.Event | None = None  # 设置后 create 阻塞直到放行
+        self.create_started = asyncio.Event()
+        self.managed_purged = 0
         self._stop_event = asyncio.Event()
 
     def program(self, *items: Observation | Exception | BlockUntilStop) -> None:
@@ -53,7 +63,15 @@ class FakeSandboxBackend:
 
     async def create(self, task_id: str) -> str:
         self.created.append(task_id)
+        self.create_started.set()
+        if self.create_gate is not None:
+            await self.create_gate.wait()
         return f"sandbox-{task_id}"
+
+    async def remove_managed(self) -> int:
+        """记录启动遗留回收调用（D13）。"""
+        self.managed_purged += 1
+        return 0
 
     async def exec(self, sandbox_id: str, tool_call_id: str, command: str) -> Observation:
         self.exec_log.append((sandbox_id, tool_call_id, command))
@@ -83,3 +101,25 @@ class FakeSandboxBackend:
 
     async def remove(self, sandbox_id: str) -> None:
         self.removed.append(sandbox_id)
+        if self.remove_error is not None:
+            raise self.remove_error
+        self._stop_event.set()  # 强制销毁同样解除阻塞中的 exec
+
+    async def put_workspace(self, sandbox_id: str, tar_path: Path) -> None:
+        """记录注入的成员名，模拟复制进 /workspace。"""
+        with tarfile.open(tar_path) as tar:
+            names = [m.name for m in tar.getmembers()]
+        self.injected.append((sandbox_id, names))
+
+    async def get_workspace(self, sandbox_id: str, tar_path: Path) -> None:
+        """按 `workspace_files` 生成带 workspace/ 前缀的导出 tar。"""
+        if self.export_error is not None:
+            raise self.export_error
+        with tarfile.open(tar_path, "w") as tar:
+            root = tarfile.TarInfo("workspace")
+            root.type = tarfile.DIRTYPE
+            tar.addfile(root)
+            for name, data in self.workspace_files.items():
+                info = tarfile.TarInfo(f"workspace/{name}")
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))

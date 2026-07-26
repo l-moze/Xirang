@@ -39,6 +39,8 @@ class TaskSnapshot:
     usage: Usage
     artifact_available: bool
     last_event_id: int | None
+    # 执行活动已结束但环境停止尚未确认（D2/D4）；此时 status 仍为 running。
+    termination_pending: bool = False
 
 
 @runtime_checkable
@@ -54,7 +56,7 @@ class LLMAdapter(Protocol):
 
 @runtime_checkable
 class SandboxBackend(Protocol):
-    """创建、执行、停止和销毁任务沙箱（D1/D8/D9）。"""
+    """创建、执行、停止和销毁任务沙箱，并提供工作区归档通道（D1/D7/D8/D9）。"""
 
     async def create(self, task_id: str) -> str: ...
 
@@ -63,6 +65,14 @@ class SandboxBackend(Protocol):
     async def stop(self, sandbox_id: str) -> None: ...
 
     async def remove(self, sandbox_id: str) -> None: ...
+
+    async def put_workspace(self, sandbox_id: str, tar_path: Path) -> None:
+        """把 tar 归档内容复制进沙箱 /workspace（注入，D7）。"""
+        ...
+
+    async def get_workspace(self, sandbox_id: str, tar_path: Path) -> None:
+        """把沙箱 /workspace 完整导出为 tar 归档写入 tar_path（导出，D7）。"""
+        ...
 
 
 @runtime_checkable
