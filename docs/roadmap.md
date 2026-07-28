@@ -2,7 +2,7 @@
 
 本文件记录 MVP 之外的候选方向，便于保存调研结论和未来讨论上下文。
 
-本文件不是产品规格、技术设计或开发计划，不构成承诺、依赖或验收依据。当前范围以 `spec.md` 为准，当前实现决策以 `docs/design.md` 为准。
+本文件不是产品规格、技术设计或开发计划，不构成承诺、依赖或验收依据。当前 Active 范围以 `spec.md` 为准，当前 Active 实现决策以 `docs/design.md` 为准。已经进入 Phase 2 Proposed 设计、但尚未实现的能力由 `docs/spec-phase2.md`、`docs/design-phase2.md` 和 `docs/ui-design-phase2.md` 描述，不在本文件重复维护完整契约。
 
 ## 候选能力进入主线的条件
 
@@ -68,14 +68,18 @@
 
 ## R5 强隔离与托管沙箱
 
+> **范围迁移说明**：浏览器/桌面沙箱能力已经进入 Phase 2 **Proposed / Draft** 产品设计——`interactive-browser`（浏览器生产主线，Chrome + CDP，无桌面）与兼容 profile `interactive-desktop`（KasmVNC + 轻量 WM，仅用于浏览器以外的真实 GUI），均含默认无网络、受控出口、共享 Chrome 会话与用户观察/接管/归还，见 `docs/spec-phase2.md` §7.2、`docs/design-phase2.md` P-SANDBOX 与 `docs/ui-design-phase2.md` §7–§8。它们尚未实现，必须通过 Browser/Desktop PoC gate 后才能标记为 available。本节只保留更后续的强隔离、远程化和性能扩展候选。
+
 候选内容：
 
 - gVisor、Kata Containers、Firecracker 或托管沙箱服务。
 - 远程 SandboxBackend 和跨主机资源调度。
 - 沙箱镜像模板、预热池和快照启动。
 - 网络出口网关和宿主级审计。
+- 生产多租户下的沙箱等级选择与按风险路由。
+- 跨主机预热、镜像缓存、快照恢复和容量调度。
 
-触发条件：提交者或工作负载不再可信，或需要生产级多租户安全边界。
+触发条件：Browser/Desktop PoC 证明 Docker profile 的能力或隔离边界不足，或生产多租户、跨主机吞吐与尾延迟要求已经出现。
 
 ## R6 高级上下文与记忆
 
@@ -102,14 +106,16 @@
 
 ## R8 产品界面与治理
 
+> **范围迁移说明**：基础 Cloud Agent 任务工作台已经进入 Phase 2 **Proposed / Draft** UI Track，见 `docs/ui-design-phase2.md`。本节不再把任务创建、实时执行时间线、Files/Diff/只读 Terminal/Browser evidence/Artifacts 等基础工作台重复列为未来候选。
+
 候选内容：
 
-- Web 任务看板和实时执行视图。
 - 用户、组织、配额、审计和权限。
 - 人工审批、暂停和恢复。
 - 指标、告警、成本分析和运营报表。
+- 跨任务/跨项目的持久历史、搜索、共享与运营看板。
 
-触发条件：API/CLI 形态已完成核心验证，并有持续使用者需要可视化或治理能力。
+触发条件：Phase 2 基础工作台通过 UI gate，并出现多用户治理、跨任务运营或合规需求。
 
 ## R9 交互式会话能力
 
