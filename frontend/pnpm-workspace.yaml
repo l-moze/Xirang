@@ -1,0 +1,10 @@
+allowBuilds:
+  # esbuild 是 vite 的构建依赖，需要运行 postinstall 取二进制。
+  esbuild: true
+# pnpm 10+ 把部分安装设置从 .npmrc 移到本文件。
+# F: 盘为 exFAT，不支持符号链接；pnpm 默认的链接式 node_modules 会以
+# ERR_PNPM_EISDIR 失败。hoisted 链接器使 `pnpm install --frozen-lockfile`
+# 在本仓库工作树上可复现。
+nodeLinker: hoisted
+onlyBuiltDependencies:
+  - esbuild

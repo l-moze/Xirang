@@ -1,0 +1,82 @@
+/* Xirang 设计系统 tokens：安静、克制、任务导向。
+   单一权威位置定义颜色/间距/字号/层级；组件只引用变量。 */
+:root {
+  /* 中性色（暖灰，低噪声） */
+  --xr-bg: #f6f6f3;
+  --xr-bg-sunken: #efefeb;
+  --xr-surface: #ffffff;
+  --xr-surface-raised: #ffffff;
+  --xr-border: #e3e2dc;
+  --xr-border-strong: #cfcec6;
+  --xr-text: #1d1c19;
+  --xr-text-secondary: #5f5c55;
+  --xr-text-tertiary: #8a877e;
+  --xr-text-inverse: #fbfbf9;
+
+  /* 品牌与语义色（克制使用） */
+  --xr-accent: #0e6e5c;
+  --xr-accent-strong: #0a5748;
+  --xr-accent-soft: #e3f0ec;
+  --xr-accent-text: #0b5a4b;
+  --xr-active: #2563eb;
+  --xr-active-soft: #e8effd;
+  --xr-ok: #157f3d;
+  --xr-ok-soft: #e5f3e9;
+  --xr-bad: #c22f2f;
+  --xr-bad-soft: #fbeaea;
+  --xr-warn: #a15c07;
+  --xr-warn-soft: #faf1e2;
+  --xr-neutral-soft: #f0efeb;
+
+  /* 排版 */
+  --xr-font-ui:
+    -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", sans-serif;
+  --xr-font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, "JetBrains Mono",
+    "Noto Sans Mono CJK SC", monospace;
+  --xr-text-xs: 12px;
+  --xr-text-sm: 13px;
+  --xr-text-md: 14px;
+  --xr-text-lg: 16px;
+  --xr-text-xl: 20px;
+  --xr-text-2xl: 24px;
+  --xr-leading-tight: 1.35;
+  --xr-leading-normal: 1.55;
+
+  /* 间距（4px 基线） */
+  --xr-space-1: 4px;
+  --xr-space-2: 8px;
+  --xr-space-3: 12px;
+  --xr-space-4: 16px;
+  --xr-space-5: 20px;
+  --xr-space-6: 24px;
+  --xr-space-8: 32px;
+  --xr-space-10: 40px;
+  --xr-space-12: 48px;
+
+  /* 形状与层级 */
+  --xr-radius-sm: 6px;
+  --xr-radius-md: 8px;
+  --xr-radius-lg: 12px;
+  --xr-shadow-overlay: 0 8px 28px rgb(29 28 25 / 0.14), 0 2px 8px rgb(29 28 25 / 0.08);
+  --xr-shadow-pop: 0 2px 10px rgb(29 28 25 / 0.08);
+  --xr-focus-ring: 0 0 0 2px var(--xr-surface), 0 0 0 4px var(--xr-accent);
+
+  /* 动效 */
+  --xr-motion-fast: 120ms;
+  --xr-motion-med: 200ms;
+  --xr-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* 布局尺寸 */
+  --xr-nav-width: 272px;
+  --xr-panel-width: 440px;
+  --xr-content-max: 880px;
+  --xr-topbar-height: 52px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --xr-motion-fast: 0ms;
+    --xr-motion-med: 0ms;
+  }
+}
