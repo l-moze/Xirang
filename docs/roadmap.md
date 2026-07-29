@@ -2,7 +2,7 @@
 
 本文件记录 MVP 之外的候选方向，便于保存调研结论和未来讨论上下文。
 
-本文件不是产品规格、技术设计或开发计划，不构成承诺、依赖或验收依据。当前 Active 范围以 `spec.md` 为准，当前 Active 实现决策以 `docs/design.md` 为准。已经进入 Phase 2 Proposed 设计、但尚未实现的能力由 `docs/spec-phase2.md`、`docs/design-phase2.md` 和 `docs/ui-design-phase2.md` 描述，不在本文件重复维护完整契约。
+本文件不是产品规格、技术设计或开发计划，不构成承诺、依赖或验收依据。MVP 已实现基线见 `spec.md` / `docs/design.md`；Phase 2 已批准目标见 `docs/spec-phase2.md` / `docs/design-phase2.md` / `docs/ui-design-phase2.md`。本文件不重复维护已进入这些契约的能力。
 
 ## 候选能力进入主线的条件
 
@@ -10,8 +10,8 @@
 
 1. 有明确用户场景或已验证的运行瓶颈，而不是仅因参考项目采用。
 2. 说明它对现有任务输入输出、状态机、安全边界和运维成本的影响。
-3. 先修订 `spec.md`，明确产品行为与验收标准。
-4. 再修订 `docs/design.md`，确定协议、迁移、失败语义和测试策略。
+3. 先修订对应阶段的产品规格，明确产品行为与验收标准。
+4. 再修订对应阶段的技术设计，确定协议、迁移、失败语义和测试策略。
 5. 最后拆分开发任务并实施，不得从本文件直接推导代码需求。
 
 ## R1 持久化与耐久执行
@@ -41,10 +41,12 @@
 
 ## R3 外部任务系统与交付自动化
 
+> **范围迁移说明**：公开匿名 HTTPS 仓库作为任务工作区来源已经进入 Phase 2 M9；本节不再重复维护只读 clone，保留外部任务系统、私有仓库和写回交付能力。
+
 候选内容：
 
 - Linear、Jira 或 GitHub Issue Webhook。
-- 仓库拉取、分支管理、提交和 PR 创建。
+- 私有仓库接入、远端分支管理、提交写回和 PR 创建。
 - 外部 CI 状态回填和代码审查流程。
 - 项目级工作流文件。
 
@@ -54,9 +56,11 @@
 
 ## R4 受控外部访问与工具代理
 
+> **范围迁移说明**：公开匿名 Git clone 的最小受控出口已进入 Phase 2 M9 Build now；Browser/Desktop 所需出口已进入 Approved / Gated 契约。前者只允许专用 fetch 沙箱经 HTTPS proxy 访问精确 allowlist，后者须在 Browser-1 立项时冻结真实目标域、下载类型与凭据场景。本节保留私有 Git、通用 HTTP/MCP/云服务工具代理和更广泛授权模型。
+
 候选内容：
 
-- 控制面托管的 HTTP、Git、包管理或云服务工具。
+- 控制面托管的通用 HTTP、私有 Git、包管理或云服务工具。
 - MCP 工具代理和细粒度凭据授权。
 - 域名、方法、流量、数据类型和调用预算策略。
 - 沙箱到工具代理的身份验证与 mTLS。
@@ -68,7 +72,7 @@
 
 ## R5 强隔离与托管沙箱
 
-> **范围迁移说明**：浏览器/桌面沙箱能力已经进入 Phase 2 **Proposed / Draft** 产品设计——`interactive-browser`（浏览器生产主线，Chrome + CDP，无桌面）与兼容 profile `interactive-desktop`（KasmVNC + 轻量 WM，仅用于浏览器以外的真实 GUI），均含默认无网络、受控出口、共享 Chrome 会话与用户观察/接管/归还，见 `docs/spec-phase2.md` §7.2、`docs/design-phase2.md` P-SANDBOX 与 `docs/ui-design-phase2.md` §7–§8。它们尚未实现，必须通过 Browser/Desktop PoC gate 后才能标记为 available。本节只保留更后续的强隔离、远程化和性能扩展候选。
+> **范围迁移说明**：浏览器/桌面沙箱能力已经进入 Phase 2 **Approved / Gated** 产品设计——`interactive-browser`（浏览器主线，Chrome + CDP，无桌面）与兼容 profile `interactive-desktop`（KasmVNC + 轻量 WM，仅用于浏览器以外 GUI）。它们尚未实现，必须通过 Browser/Desktop gate 后才能标记 available。本节只保留更后续的强隔离、远程化和性能扩展候选。
 
 候选内容：
 
@@ -106,7 +110,7 @@
 
 ## R8 产品界面与治理
 
-> **范围迁移说明**：基础 Cloud Agent 任务工作台已经进入 Phase 2 **Proposed / Draft** UI Track，见 `docs/ui-design-phase2.md`。本节不再把任务创建、实时执行时间线、Files/Diff/只读 Terminal/Browser evidence/Artifacts 等基础工作台重复列为未来候选。
+> **范围迁移说明**：基础 Cloud Agent 任务工作台的 UI-0/UI-1 已进入 Phase 2 **Approved / Build now**，见 `docs/ui-design-phase2.md`。首批包括任务创建、实时执行时间线、只读 Terminal、Artifacts 和终态 artifact-backed Files/Editor；运行中工作区读取与权威 Diff 尚无后端契约，不得因 UI 壳已提取而视为可用。
 
 候选内容：
 
@@ -143,11 +147,13 @@
 
 ## R11 轨迹级可靠性与回放评测
 
+> **范围迁移说明**：任务内唯一 `tool_call_id`、finish Observation、版本化最小 trace 和脱敏 fixture 已进入 Phase 2 M6 Gate 0。本节只保留更长期、更大规模的回放评测、方差分析和跨版本治理，不重复 M6 的首批契约。
+
 候选内容：
 
-- 按轨迹长度、故障次数、输出规模和取消时机分层的长期运行评测集。
-- Action/Observation 轨迹回放、状态不变量检查和重复运行方差报告。
-- Harness、system prompt、模型版本和工具 schema 的 A/B 对照。
+- 按轨迹长度、故障次数、输出规模和取消时机扩展的长期运行评测集。
+- 跨任务/跨版本的轨迹回放、状态不变量检查和重复运行方差报告。
+- Harness、system prompt、模型版本和工具 schema 的持续 A/B 治理。
 - 以任务效用、预算遵守、状态正确、资源回收和安全结果组成的多维指标，而非只看最终文本。
 
-触发条件：MVP 的基础闭环和安全回归已经稳定，并需要比较不同 Harness/模型版本；进入实现前先定义可重复的评测数据集和阈值。
+触发条件：M6 最小 trace 已稳定，现有 fixture 无法覆盖长轨迹、跨版本回归或方差决策；进入实现前先定义扩大后的数据集、成本和阈值。

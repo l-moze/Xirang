@@ -1,4 +1,12 @@
-# Xirang 技术设计（MVP）
+# Xirang 技术设计（MVP / v1）
+
+> **阶段说明与适用范围**
+>
+> 本文件是 **MVP / v1** 阶段的技术设计基线（D1–D16），对应已实现并验收的 M0–M5。它是 MVP 阶段的技术 Single Source of Truth，**不是永久冻结的系统宪法**。
+>
+> Phase 2 及后续阶段的技术设计以 `docs/design-phase2.md` 为准；对应产品范围以 `docs/spec-phase2.md` 为准；实施计划以 `docs/implementation-plan-v2.md` 为准。M0–M5 历史实施计划已归档为 `docs/archive/implementation-plan-mvp-v1.md`。
+>
+> 本文件的 D16 冻结契约是 **MVP 阶段并行实现的基准**。Phase 2 若要扩展终止原因、事件类型、API 路由、状态机或工具集，必须在 `docs/design-phase2.md` 中定义 Phase 2 契约，而不是原地改写本文件的 MVP 契约。本文件的实现决策与验收基线作为历史记录保留。
 
 本文件承载 MVP 的技术实现决策。产品语义与验收标准以 `spec.md` 为准；两者冲突时，先修订 `spec.md`，再同步本文件。
 

@@ -1,12 +1,12 @@
-# Xirang 技术设计（Phase 2 · 草案）
+# Xirang 技术设计（Phase 2 · 已批准目标契约）
 
-> **状态：Proposed / Draft（第 2 轮设计产出）。尚未进入实现，非 Active SSOT。**
+> **状态：Active Target / Approved for Implementation（2026-07-29）。**
 >
-> 本文件与 `docs/spec-phase2.md`、`docs/implementation-plan-v2.md` 当前均为提案。**当前唯一 Active 技术 SSOT 仍是 `docs/design.md`**；本文件在获批前不约束实现。文档状态机与逐项晋级、合并去重、终局收敛规则见 `docs/spec-phase2.md` §0（SSOT 生命周期）——本文件遵循同一规则，不与 `docs/design.md` 长期并列为两个权威来源。
+> 本文件是 Phase 2 已批准目标行为的技术 SSOT。`docs/design.md` 继续记录已实现的 MVP / v1 技术基线；本文件不表示目标能力已经落地。分项开发状态和放行范围见 `docs/spec-phase2.md` §0。
 >
-> 本文件在 `docs/design.md`（MVP / v1 技术基线，D1–D16）之上定义 Phase 2 的技术设计草案。产品语义以 `docs/spec-phase2.md` 为准；两者冲突时先修订 `docs/spec-phase2.md`，再同步本文件。
+> 本文件在 `docs/design.md`（MVP / v1 技术基线，D1–D16）之上定义 Phase 2 目标技术设计。产品语义以 `docs/spec-phase2.md` 为准；两者冲突时先修订 `docs/spec-phase2.md`，再同步本文件。
 >
-> MVP 的 D16 冻结契约（终止原因、API 错误响应、事件 payload、消息构造、ZIP 规则、system prompt 版本）是 **MVP 并行实现基准**。Phase 2 **不原地改写**它；Phase 2 的新契约以本文件 “P-*” 编号定义，并显式声明与 MVP 契约的兼容/取代关系。凡取代 MVP 契约的条款（如把 `tool_call_id` 纳入 `agent.action`），须按 §0 晋级规则同步 `docs/design.md` 对应 D 条目，不长期并列。
+> MVP 的 D16 冻结契约是已实现历史基线。Phase 2 不原地改写它；新增契约以本文件 “P-*” 编号定义，并在实现计划和测试中记录迁移。Phase 2 发布后再统一归档/收敛，不在开发前把 MVP 文档改成未实现行为。
 >
 > 引用记法：MVP 契约用 `Dxx`，Phase 2 契约用 `Pxx`。
 >
@@ -14,58 +14,60 @@
 
 ## P1 设计约束与兼容原则
 
-1. **证据驱动**：每项 Phase 2 契约必须指向 `campaign/REPORT.md` 或 `docs/phase2-evidence-matrix.md` 中的具体证据（触发条件、失败指纹、基线数字）；无证据的能力留在实验轨或 roadmap，不写成契约。
+1. **证据驱动**：每项 Phase 2 契约必须指向具体证据（触发条件、失败指纹、基线数字）。`campaign/REPORT.md` 是本地原始材料；可移植的开发 gate 必须落到 `docs/phase2-evidence-matrix.md` 或 M6 脱敏 fixture。无证据的能力留在实验轨或 roadmap。
 2. **不回退 MVP 契约**：Phase 2 新增以“在 MVP 契约上追加”为主；确需取代既有 D 条目时按 §0 逐项晋级并同步 `docs/design.md`，不修改既有枚举值语义使 MVP 客户端解析失效。
 3. **可观察性优先**：任何新能力先落到事件流成为可回放、可审计的事件，再谈 UI 与自动化。
-4. **安全不变量延续**：见 `docs/spec-phase2.md` §1.3。所有用户命令通道（steering、后续 approval）都是**不可信提案通道**，enforcement point 仍在 ToolDispatcher → SandboxBackend → Docker/OS。verifier 的反馈同样是不可信输入，不得提权。
-5. **实验先行**：steering、planning、HITL、Desktop、浏览器、上下文压缩、模型路由的关键参数，在写死契约前必须有对应实验轨数据支撑（§P-EXP）。
+4. **安全不变量延续**：见 `docs/spec-phase2.md` §1 第 4 条。所有用户命令通道（steering、后续 approval）都是**不可信提案通道**，enforcement point 仍在 ToolDispatcher → SandboxBackend → Docker/OS。verifier 的反馈同样是不可信输入，不得提权。
+5. **分项状态**：Gate 0 Trace、Provider/Model Profile、受限 verifier、公开 Git 工作区来源（M9）、UI-0/UI-1 进入首批开发；M9 必须先通过 clone egress gate。Browser/Desktop 为已批准但 gated；steering、planning、HITL、上下文压缩和模型路由只允许实验。
 
 ---
 
-## Gate 0 — 证据、Trace 与完成判定（其他一切的前置）
+## Gate 0 — Trace 与评测基线
 
-Gate 0 是 Phase 2 所有后续工作的准入门槛。它不引入用户可见新功能，而是补齐“可信度量”的地基：没有它，2A 的模型准入、完成判定和 A/B 都无法可信度量。对应 `campaign/REPORT.md` §7quater / §11 明确列出的三个硬缺口。
+Gate 0 补齐调用身份、版本化轨迹和可复现评测 fixture。运行时 verifier 属 Phase 2A，不是 Gate 0 的交付物；两者按 `docs/implementation-plan-v2.md` 分开验收。
 
-### P-GATE0-1 Action/Observation 调用身份（取代 D16 的相邻配对）
+### P-GATE0-1 Action/Observation 调用身份
 
-**证据**：`campaign/REPORT.md` §4、§7quater、§11 第 3 项——`agent.action` 事件当前不含 `tool_call_id`（见 `backend/xirang/contracts/events.py` `AgentActionPayload`），campaign 只能证明 Observation ID 非空/唯一/数量匹配，**无法证明“有且只有一个同 ID Observation”**，也不支持并行调用、恢复、事件插入。MVP 的“按相邻 `event_id` 配对”是脆弱的隐式约定。
+**证据**：`campaign/REPORT.md` §4、§7quater、§11 第 3 项——`agent.action` 事件当前不含 `tool_call_id`（见 `backend/xirang/contracts/events.py` `AgentActionPayload`），campaign 只能证明 Observation ID 非空/唯一/数量匹配，**无法证明"有且只有一个同 ID Observation"**，也不支持并行调用、恢复、事件插入。D6/D10 已规定同一 tool_call_id 的 Action↔Observation 配对，但 action payload 侧尚未携带该 ID——本契约变更的目标是补齐 D6/D10 已假定的 action 端 ID 字段。
 
-**契约变更（取代 D16 相邻配对规则）**：
+**契约变更（在 action 事件补齐 D6/D10 已假定的 tool_call_id）**：
 
-- `AgentActionPayload` 追加 `tool_call_id: str`（有效 `bash`/`finish` 均携带；无 tool call 的纠偏轮次为 `null` 并显式标注）。
-- Action 与 Observation 通过 `tool_call_id` **显式关联**，不再依赖事件相邻顺序。
+- `AgentActionPayload` 以向后兼容方式追加 `tool_call_id: str | null` 与 `provider_tool_call_id: str | null`。前者由平台生成并保证任务内唯一，是事件因果键；后者原样保留供应商 ID，仅用于构造供应商要求的 tool result。无 tool call 的纠偏事件两者均为 `null`。
+- 供应商 ID 缺失、空值或在同一 assistant 响应内重复时，不得执行工具，也不得伪造可回填的供应商 ID：平台仍为每个候选生成唯一 ID 并记录 Action/错误 Observation，随后按 `provider_protocol_error` 失败收口，不再调用 LLM。供应商 ID 只是在不同轮次重复时可以原样保留，由平台 ID 消除事件歧义。
+- 每个非空 `tool_call_id` 必须有且只有一个同 ID `tool.observation`。`finish` 未配置 verifier 时产生 `finish_accepted` Observation；配置 verifier 时产生该候选快照的验证 Observation。无 tool call 的纠偏事件不生成 Observation。
+- Action 与 Observation 通过 `tool_call_id` **显式关联**，不再依赖事件相邻顺序；事件顺序只用于回放，不作为因果键。
 - 这是对 OpenAI / Anthropic 官方工具协议的对齐（工具请求与结果通过调用 ID 关联）。
-- **晋级动作**：此项获批即同步修订 `docs/design.md` D6/D10/D16 的配对描述，`spec.md` 成功标准中“每次工具行动均有对应观察结果”的验收改为按 ID 一一映射。前端“按相邻 `event_id` 配对”的设计（`调研报告/` 三份规范）随之作废，改为按 `tool_call_id`。
+- **迁移**：MVP payload 没有该字段，Phase 2 客户端必须容忍 `null`/缺失；Phase 2 实现和新事件 fixture 必须按 ID 配对。历史 MVP 文档不原地改写。
 
-### P-GATE0-2 Verifier-gated completion（区分平台终态 / Agent 声明 / 产物验证）
+### P-VERIFY Phase 2A 受限 verifier（区分平台终态 / Agent 声明 / 产物验证）
 
 **证据**：`campaign/REPORT.md` §4、§7quater §379——`gpt-oss-120b` 出现 `succeeded 但 correct=False`（声明提及 2 条 < 权威 4 条）；`succeeded` 可能对应错误产物。MVP 只靠 UI 提示"成功≠正确"，未在系统内解决 Agent 过早 `finish`。当前 campaign verifier 仅覆盖 pytest 退出码 + SHA-256 + TODO 计数，属于单一维度的"对错判定"，缺乏分层、多轴和过程诊断能力。
 
 **用户裁定（已确认）**：允许 verifier 在验证失败后以结构化反馈继续驱动 Agent 纠偏，但**严格受限**。
 
-**契约草案**：
+**目标契约**：
 
-#### P-GATE0-2a 分层验证策略
+#### P-VERIFY-1 分层验证策略
 
 verifier 不应一视同仁地运行所有检查。引入四级分层，按成本和粒度递增：
 
 | 层级 | 延迟目标 | 内容 | 失败行为 |
 |------|---------|------|---------|
-| **L0 · 语法结构** | P95 < 5s | **语法完整性**：产物文件语法合法（如 `python -c "import ast; ast.parse(...)"`）；JSON/YAML/TOML 格式校验（依据任务声明的 schema）；**文件存在性**：任务声明的 `expected_artifacts` 全部存在、路径合法 | 阻断后续层级，立即反馈 |
-| **L1 · 语义断言** | P95 < 60s | **测试套件实跑**：pytest 退出码 + 被测试文件 SHA-256 未改；**内容断言**：正则/精确匹配任务声明的 `expected_content`；**diff 分析**：变更范围是否在 `expected_change_scope` 内（仅当任务声明时生效） | 结构化反馈给 Agent |
+| **L0 · 结构检查** | P95 < 5s | `code-repair` 对新增/修改的 `.py` 文件用受信 runner 做 `ast.parse`；`artifact` 检查显式相对路径存在。第一版不接收通用 schema | 阻断后续层级，立即反馈 |
+| **L1 · 语义断言** | P95 < 60s | **测试套件实跑**：pytest 退出码 + 初始工作区 `protected_paths` SHA-256 未改；**内容断言**：文件存在/SHA-256/有上限的精确文本；**diff 分析**：变更范围是否在 `expected_change_scope` 内 | 结构化反馈给 Agent |
 | **L2 · 深度分析** | P95 < 5min | 静态分析（lint、类型检查、安全扫描——工具须是语言感知的）；性能基准回归（若任务声明基线）；集成/端到端测试；跨任务一致性校验 | 记录诊断，不强制阻断（可配置） |
 | **L3 · 人工复核信号** | — | 生成人类可读的变更摘要；标记高风险变更（安全敏感路径、核心模块变更）；提供"建议人工复核"信号 | 不阻止自动收口，仅发事件 |
 
 **设计约束**：
 - 时间目标为 **P95 上限**，非精确截止。单次超时不触发降级，连续 P95 漂移才调整分层。
-- L0 中的 schema 校验依赖**任务声明携带的 schema 定义**（如 JSON Schema、预期的 artifact 文件清单）；未声明时 L0 只检查文件存在性与基本语法。
+- L0 的 Python 语法检查只覆盖相对初始快照新增或修改的 `.py` 文件；删除文件和非 Python 文件不由该 step 猜测语义。第一版 API 不接收 JSON/YAML/TOML Schema。
 - L1 中的 diff-analyzer 仅在任务声明了 `expected_change_scope`（允许修改的文件列表）时生效；未声明时跳过此检查。
 - L0 失败 → 短路，不执行 L1/L2（节省资源与 Agent 纠偏成本）。
 - L1/L2 同层 verifier 可并行运行，各自有独立超时与资源限额。
 - L3 不进入自动纠偏循环——即使 L3 发出高危信号，若 L0/L1 通过，任务仍可正常收口，但事件流必须携带 L3 信号供用户决策。
-- Gate 0 第一版实现 L0 + L1；L2/L3 接口预留，按任务类型证据逐项激活。
+- 第二轮首批只实现 L0 + L1。L2/L3 不预建插件或事件，待真实需求触发后再扩展。
 
-#### P-GATE0-2b 多轴验证
+#### P-VERIFY-2 多轴验证
 
 产物验证不应只回答"对不对"，应从多个维度评估。每个维度必须可操作——即能映射到具体的 verifier 实现：
 
@@ -80,17 +82,17 @@ verifier 不应一视同仁地运行所有检查。引入四级分层，按成�
 - "性能"：需要任务声明基线（如"响应时间 < 100ms"）+ 基准测试框架。不可自动推断，也不适合 L1 实时运行。
 - "可维护性"：代码风格由 lint 覆盖（归入质量门禁轴）；注释质量和结构合理性无法自动化评估。
 
-Gate 0 第一版必须覆盖**正确性**和**变更可控性**两轴；**质量门禁**预留接口（lint/type-check/security-scan verifier 类型已注册，按任务类型激活）。默认无对应轴声明的任务不额外运行检查。
+第二轮首批覆盖**正确性**；任务声明 `expected_change_scope` 时同时覆盖**变更可控性**。质量门禁不在首批注册，避免没有需求时制造空扩展点。
 
-#### P-GATE0-2c 精细化反馈结构
+#### P-VERIFY-3 精细化反馈结构
 
-纠偏反馈不能仅告知"你错了"，必须提供 pytest 原生输出中已有的精确信息，使 Agent 在下一轮直接定位问题，避免重新探索浪费迭代与 token：
+纠偏反馈不能仅告知“你错了”。pytest runner 使用内置 `--junitxml` 生成机器可读结果，再用 XML 解析器提取 test/file/line/message；人类日志只作截断后的诊断附件，不用正则解析终端文本生成核心判定。
 
 ```text
 粗糙反馈（不可接受）：
   "验证失败：pytest 退出码=1，2 个测试失败"
 
-精细反馈（第一版目标，全部来自 pytest --tb=short 原生输出）：
+精细反馈（第一版目标，字段来自 JUnit XML、退出码和工作区 diff）：
   {
     "verifier": "pytest-runner",
     "passed": false,
@@ -110,42 +112,41 @@ Gate 0 第一版必须覆盖**正确性**和**变更可控性**两轴；**质量
 ```
 
 **契约约束**：
-- 所有失败字段（`test`、`message`、`file`、`line`）直接来自 pytest 的 `--tb=short` 输出，不做二次推断或增强。
+- 失败字段直接来自 JUnit XML；缺失字段保持 `null`，不得从堆栈文本猜测。
 - `changed_files` 和 `unchanged_files_sha256` 来自对产物工作区的 diff 分析（对比初始工作区快照），帮助 Agent 判断变更范围是否符合预期。
 - **禁止在 verifier 输出中嵌入 LLM 推断**（如"可能未生效"、"建议修改 X"）。verifier 的职责是报告事实，不是诊断根因。根因分析留给 Agent 自身（它拥有完整上下文和推理能力）。
 - 若未来需要智能诊断，以独立 L3 信号（`diagnostic_hint` 事件，显式标注 `source=llm` 与 `confidence`）附加到事件流，不与 verifier 核心输出耦合。
 
-#### P-GATE0-2d 可组合 Verifier Pipeline
+#### P-VERIFY-4 最小 Verifier Pipeline
 
-verifier 不应是单体。任务声明一个 verifier pipeline，平台按序/并行执行：
+任务只声明受支持的 profile 与断言，平台据此构造固定 pipeline；首批不接受用户自定义 step 或任意命令。
 
 ```text
 Verifier Pipeline 示例（代码修复任务）：
-  L0: schema-check      → .py 文件语法合法？
+  L0: python-syntax-check → 新增/修改的 .py 文件语法合法吗？
   L1: pytest-runner     → 测试通过？SHA-256 未改？
   L1: diff-analyzer     → 变更在 expected_change_scope 内？
-  L2: quality-gate      → lint + type-check + security-scan（语言感知，可配置）
 
 Pipeline 特性：
-  - 短路：L0 失败则不再跑 L1/L2
-  - 并行：同层 verifier 可并行运行
+  - 短路：L0 失败则不再跑 L1
+  - 顺序：首批顺序执行，避免并行写入/聚合竞态
   - 独立预算：每个 verifier 有独立的超时/资源限额
-  - 可选声明：任务按需声明参与 pipeline 的 verifier 集合，不是全或无
-  - 故障模式：verifier 超时 → 标记为 `verifier_error`，pipeline 继续（该 step 不计入 passed 也不计入 failed）；verifier 自身崩溃 → 同上
-  - 结果聚合：`verification.passed` = pipeline 中所有**声明且未跳过**的 verifier 均返回 `passed`；任一 `failed` 则整体 `failed`；`verifier_error` 不影响总体判定但必须可见
-  - 跳过语义：前置条件不满足 → `verifier.skipped`（含跳过原因），不参与 `passed/failed` 判定
+  - 固定构造：profile 决定 step；`expected_change_scope` 存在时加入 diff-analyzer
+  - 故障模式：verifier 超时或崩溃 → 标记为 `verifier_error`，允许一次平台级重试；仍失败则整个 pipeline 为 `error`
+  - 结果聚合：所有已声明且适用的 verifier 均 `passed` 才能通过；任一 `failed` 则整体 `failed`；任一最终 `verifier_error` 则整体 `error`
+  - 无跳过：首批 pipeline 在入队前验证前置条件；运行时缺失按 `error`，不产生成功性 skipped
 ```
 
-Gate 0 第一版 pipeline 最小实现为 `[L0: schema-check, L1: pytest-runner]` 顺序执行；并行调度、更多 verifier 类型的接入点预留接口。
+代码修复第一版 pipeline 为 `[L0: python-syntax-check, L1: pytest-runner, L1: diff-analyzer?]`；`diff-analyzer` 仅在声明 `expected_change_scope` 时启用。artifact pipeline 为 `[L0/L1: artifact-assertion]`，只处理显式存在性/SHA-256/精确文本断言。首批顺序执行，不预建并行调度。
 
-#### P-GATE0-2e 执行过程分析（离线模块，不参与纠偏循环）
+#### P-VERIFY-5 执行过程分析（延期，不参与首批）
 
 除产物验证外，平台应支持对 Agent **执行过程**的事后分析。这与 verifier pipeline **分离**——过程分析在任务终态后离线运行，输出分析报告，不产生 `verification` 事件，不参与纠偏循环。
 
 **分离原因**：
 - 过程分析涉及的指标（效率、资源利用、行为模式）依赖完整事件历史和统计基线，计算成本远高于 L0/L1 verifier。
 - "有效产出"、"超常规行为"等概念需要跨任务统计分布才能定义合理阈值，无法在单任务实时运行中判定。
-- 将过程分析耦合进 verifier pipeline 会拖慢纠偏反馈延迟（Verifier 的 P-GATE0-2f "时效性"要求）。
+- 将过程分析耦合进 verifier pipeline 会拖慢纠偏反馈延迟（Verifier 的 P-VERIFY-6“时效性”要求）。
 
 **第一版分析维度**：
 
@@ -166,9 +167,9 @@ Gate 0 第一版 pipeline 最小实现为 `[L0: schema-check, L1: pytest-runner]
     └── 墙钟时间各阶段占比（LLM 调用 / 命令执行 / 空闲）
 ```
 
-**实施策略**：Gate 0 第一版仅实现**安全信号**（对齐现有安全不变量，轻量实时检测）；其余分析维度在 2A 的上下文 A/B 实验中逐步接入，作为离线分析脚本而非平台实时组件。
+**实施策略**：`ExecutionAnalysis` 整体延期，不进入第二轮首批。先让 verifier 的确定性、隔离性和失败关闭跑通，再根据真实轨迹决定是否建设离线分析。
 
-#### P-GATE0-2f Verifier 自身可靠性
+#### P-VERIFY-6 Verifier 自身可靠性
 
 verifier 本身是运行在隔离沙箱中的代码，其可靠性必须得到保证：
 
@@ -178,49 +179,110 @@ verifier 本身是运行在隔离沙箱中的代码，其可靠性必须得到�
 | 幂等性 | 同一任务的同一快照，重跑 verifier 产生相同的 `passed/failed` 判定和等价的 failure 输出（时间戳、耗时字段允许差异） | 集成测试：对固定 fixture 产物连跑 3 次，断言 `passed` 一致、failures 数组深度相等 |
 | 隔离性 | verifier 不会被 Agent 产物污染或逃逸 | 独立沙箱运行，无共享文件系统，网络关闭 |
 | 时效性 | verifier 执行时间可预测 | 每层有独立超时，超时后视为 `verifier_error`，不作为 `passed` 或 `failed` |
-| 可调试性 | 能区分"产物有问题"和"verifier 自身坏了" | `verifier_error` vs `verification.failed` 是两个不同事件类型；`verifier_error` 必须携带诊断信息（超时原因/资源耗尽/沙箱异常） |
+| 可调试性 | 能区分“产物有问题”和“verifier 自身坏了” | `verification.completed.outcome=failed` 与 `outcome=error` 明确分离；error 携带截断后的超时/资源/沙箱诊断 |
 | 版本兼容性 | verifier 升级后，历史基线可复现 | verifier 版本纳入版本化轨迹（P-GATE0-3），已归档基线的 verifier 版本保持可用 |
 
-#### P-GATE0-2g 任务类型与 Verifier 映射
+#### P-VERIFY-7 任务类型与 Verifier 映射
 
-不同任务类型适合不同的 verifier 组合。平台提供预置 profile，用户可声明覆盖。每个 verifier 声明其前置条件，条件不满足时跳过而非报错：
+下表记录长期候选映射。第二轮首批只开放 `code-repair` 与 `artifact`，用户不能覆盖 pipeline：
 
 | 任务类型 | 预置 Verifier Pipeline | 各 Verifier 前置条件 |
 |---------|----------------------|---------------------|
-| 代码修复 | `[schema-check, pytest-runner, diff-analyzer]` | `pytest-runner` 要求工作区含可发现测试；`diff-analyzer` 要求任务有初始工作区快照 |
-| 文件生成 | `[schema-check, content-assertion]` | `content-assertion` 要求任务声明 `expected_artifacts`（文件名 + 内容断言正则） |
+| 代码修复 | `[python-syntax-check, pytest-runner, diff-analyzer?]` | 要求初始工作区、可发现测试和非空 `protected_paths`；声明 `expected_change_scope` 时加入 diff-analyzer |
+| 文件生成 | `[artifact-assertion]` | 要求非空 `expected_artifacts`；每项至少包含路径，SHA-256/有上限精确文本可选；只给路径表示存在性断言 |
 | 数据分析 | `[schema-check, numeric-range]` | `numeric-range` 要求任务声明 `expected_range`（字段名 + 最小值/最大值）；`reproducibility` 暂不进入第一版（需要多次运行对比，成本高） |
 | 配置修改 | `[schema-check, diff-analyzer]` | `diff-analyzer` 要求任务声明 `expected_change_scope`（允许修改的文件列表） |
 | 文档生成 | `[format-check]` | `link-validity` 暂不进入第一版（需要网络出口，依赖 R4 受控网络就绪） |
 | 重构 | `[pytest-runner, diff-analyzer]` | `pytest-runner` 要求工作区含测试套件（前后行为对比）；`behavioral-equivalence` 暂不进入第一版（需要多次运行 + 结果 diff，实现复杂度高） |
-| 通用（默认） | `[schema-check]` | 无额外前置条件 |
-| 自定义 | 用户指定 pipeline | 从注册的 verifier 类型中选择组合，运行时校验前置条件 |
+| 通用（默认） | 不注册 | 第一版不自动推断 verifier；未显式声明时沿用 MVP 收口语义 |
+| 自定义 | 延期 | 首批不允许用户选择任意 step 或命令 |
 
 **前置条件执行规则**：
-- 每个 verifier 在运行前检查其 `requires` 条件；条件不满足时跳过该 verifier，记录 `verifier.skipped` 事件（含跳过原因），不视为 `verification.failed`。
-- 若 pipeline 中所有 verifier 均被跳过，任务按"未配置 verifier"收口（三层结果分离中 verifier 状态为 `not_configured`）。
+- API 在入队前检查 profile 的静态前置条件，缺失则返回 `invalid_request`。
+- 只能在运行时发现的前置条件缺失使 pipeline 为 `error`，不得跳过后成功收口。
 - 前置条件检查本身计入 verifier L0（语法结构层），失败延迟 < 1s。
 
-Gate 0 第一版实现**代码修复**和**通用**两个 profile；其余 profile 的 verifier 实现按需接入。`reproducibility`、`link-validity`、`behavioral-equivalence` 明确标记为"第一版不实现"，待各自前置条件（网络出口、测试套件标准、多次运行框架）就绪后再评估。
+第二轮首批只实现**代码修复**和**显式断言的通用任务**两个 profile。其余表项是后续候选，不要求首批注册空实现；`reproducibility`、`link-validity`、`behavioral-equivalence` 不实现。
 
 ---
 
 #### 通用约束（继承上述所有子条款）
 
-- **三层结果分离**（新增可观察语义，不改 `TaskStatus` 枚举）：
-  1. 平台终态（`TaskStatus`，D4，不变）；
-  2. Agent 声明完成（`finish` 行动，已有）；
-  3. 产物验证结果（新增 `verification` 事件与快照字段：`verifier`、`passed`、`command`、`exit_code`、`detail_summary`、`layer`、`axis_results`）。
-- **受限纠偏回合**：`finish` 后若 verifier 失败，把结构化失败反馈（按 P-GATE0-2c 格式）作为 Observation 注入，允许 Agent 再纠偏——但**受独立上限约束**：`max_verify_retries`（默认 1，可配置小值）与 `verify_retry_token_cap`；这些回合**照常计入迭代/token 预算**（延续 D12，不新增免费预算）。达到 verify 重试上限仍失败：任务按既定语义收口，`verification.passed=false` 如实公开，不伪装成功。
-- **默认关闭 / 显式启用**：verifier 与其纠偏回合是 opt-in（按任务类型或提交参数），默认行为与 MVP 一致，避免给所有任务强加成本。
-- **verifier 在独立受限沙箱运行**，绝不在控制面宿主执行 Agent 产物代码。
-- **未决**：verifier 失败驱动纠偏是否可能与死循环熔断（D12）交互产生额外循环——须在 P-EXP 用脚本化 Fake 验证纠偏回合受 `max_verify_retries` 与死循环指纹双重约束。
+- **三层结果分离**（不新增 `TaskStatus`）：平台终态、Agent `finish` 声明、`verification` 结果分别保存和展示。
+- **事件**：新增 `verification.started` 与 `verification.completed`。完成事件至少携带 `attempt`、`candidate_digest`、`pipeline_id`、`pipeline_version`、`outcome`（`passed|failed|error`）、逐 step 结果、耗时和截断后的结构化摘要。任务快照增加同结构的最新 `verification` 投影。
+- **终止原因**：新增 `verification_failed` 和 `verification_error`。前者表示产物确定未通过且纠偏耗尽；后者表示验证基础设施无法给出确定结论。两者均映射公开状态 `failed`，不新增公开状态。
+- **稳定候选**：`finish` 后由 WorkspaceStore 冻结只读候选快照并计算 digest，再复制到独立 verifier 沙箱；原任务工作区在验证期间不执行工具。失败后恢复 Agent 循环，下一次 `finish` 产生新 digest；通过时最终 `workspace.zip` 必须从该已验证候选生成，不能重新导出一个未绑定 digest 的工作区。
+- **工具协议闭合**：每个 `finish.tool_call_id` 产生一个 `tool.observation`。通过/未配置时 Observation 为 `ok`；验证失败或基础设施错误为 `error`。只有确定的验证失败可作为下一轮 LLM 的结构化反馈，`verification_error` 不要求 Agent 修复平台故障。
+- **受限纠偏**：默认 `max_verify_retries=1`、`verify_retry_token_cap=20_000`；纠偏同时计入原任务迭代/token/墙钟预算，并继续受 dead-loop 指纹约束。独立纠偏次数/token cap 耗尽且最后结果为确定失败时收口 `failed/verification_failed`；原任务 iteration/token/time 预算先耗尽时仍按对应 `limit_exceeded` 原因收口。
+- **失败关闭**：只有所有适用 step 都通过时整体通过；`failed`、`error`、全部 skipped 或结果缺失都不能成功收口。verifier 基础设施允许一次不消耗 LLM 预算的平台级重试，仍错误则 `failed/verification_error`。
+- **默认关闭 / 显式启用**：未声明 verifier 的任务保持 MVP 收口语义，但仍为 `finish` 生成同 ID 的接受 Observation。
+- **隔离**：verifier 在独立、网络关闭、无凭据、资源受限的沙箱中运行，绝不在控制面宿主执行 Agent 产物代码；验证副本产生的缓存或修改不得回写候选快照。
+
+### P-TASK 任务输入 / 输出契约（P-VERIFY 的上游）
+
+**职责**：P-VERIFY 定义验证行为，本节统一定义任务如何提交工作区来源和 `verification` 声明，避免在 API、verifier 与 UI 中出现三套字段。产品语义见 `docs/spec-phase2.md` §12。
+
+#### P-TASK-1 输入契约
+
+`POST /tasks` 保持 multipart，请求在现有 `task` + 可选 `workspace` 之上增加两个可选 JSON form 字段：
+
+- **`workspace_source`**：当前只注册 `{"type":"git","url":"...","ref":null,"depth":1}`；与上传 `workspace` 互斥。未提供两者时为空工作区，上传 ZIP 继续走既有路径。
+- **`verification`**：直接使用 P-VERIFY 的 `code-repair` 或 `artifact` schema，不再增加 `acceptance.verifier`、独立 `expected_content` 等别名。精确文本位于 `expected_artifacts[].content_equals`。
+- **`environment`**：只记录为 Deferred 方向，第一版 API 不接受空占位字段。
+
+校验规则：
+- 声明块全部可选；缺省行为与 MVP 完全一致，不破坏既有契约。
+- API 在入队前做静态校验（workspace 与 source 同时提供、未知 verifier profile、profile 前置条件缺失、路径越出工作区、`git` 来源格式非法）→ `invalid_request`，复用 P-VERIFY 既有的前置条件执行规则。
+- 声明字段是**不可信任务输入**：只能收窄验收范围，不能提权、不能改平台安全策略、不能引用工作区外路径（延续「工作区内 `SPEC.md`/`WORKFLOW.md` 属不可信输入」原则）。
+- 第一版 `git` 只接受公开匿名 HTTPS URL；拒绝 userinfo、query、fragment、IP literal、非 443 端口、非 allowlist 主机以及 `file://`、`ssh://`、git/scp 风格地址。`ref` 只接受完整 commit ID 或通过 `git check-ref-format` 的单一 branch/tag 名，`depth` 范围为 1–50。
+
+#### P-TASK-1A M9 Git 获取边界
+
+```text
+Control Plane
+  -> GitFetchBackend
+  -> ephemeral non-root fetch sandbox
+  -> internal-only Docker network
+  -> configured HTTPS egress proxy
+  -> allowlisted public Git host
+
+main task sandbox: network=none
+verifier sandbox:  network=none
+```
+
+- **禁止宿主 clone**：控制面只编排 fetch 沙箱和搬运已校验的工作树，不在宿主执行 Git，也不把网络临时开放给主任务沙箱。
+- **出口失败关闭**：部署必须同时配置 Git HTTPS proxy 和非空的精确主机 allowlist。缺少配置时，带 `workspace_source=git` 的请求在入队前返回 `503 workspace_source_unavailable`；ZIP/空工作区不受影响。出口代理必须在每次连接和重定向后重新解析目标并拒绝 loopback、link-local、RFC1918、保留地址、云元数据地址和 DNS rebinding；fetch 沙箱没有绕过代理的默认路由。
+- **fetch 沙箱**：镜像按 digest 固定，非 root、只读根、capabilities 全删、无控制面/LLM/仓库凭据，独立 CPU/内存/PID/磁盘/输出/墙钟上限。取消、超时、进程崩溃和控制面关闭都进入与任务沙箱相同的幂等清理与重试账本。
+- **Git 进程**：使用 argv 调用，不经过 shell；隔离 HOME/system/global config 和 template，禁 hooks、submodule、LFS smudge 与交互式凭据提示，不获取 tags。用户输入不得成为 refspec 或命令选项。
+- **资源边界**：网络传输和 clone 墙钟均有硬上限；checkout 后重新应用 D7 的文件数、总字节、单文件与路径校验，第一版拒绝 symlink。任何超限或来源获取失败在任务启动前收口为 `failed/workspace_error`，不得调用 LLM。
+- **`.git` 边界**：clone 后的 `.git` 可随工作树注入主任务沙箱，供 Agent 做本地 `status/diff`；它是不可信任务数据，不参与平台初始/候选 digest、protected path 判断或结构化 diff。复制到 verifier 和导出最终 `workspace.zip` 前必须剥离 `.git`，并有路径穿越/替换竞态测试。
+- **可观察性**：事件和日志只记录 source 类型、规范化 host、阶段、耗时、字节数和错误类别，不记录 URL userinfo/header/proxy 凭据。Git 获取发生在 `task.started` 与首个 LLM 调用之前；取消仍优先于工作区错误。
+- **私有仓库**：凭据代理、SSH、token 和私有 Git host 不属于 M9，继续由 roadmap R4 晋级；不得借 M9 环境变量把长期凭据注入 fetch 或主任务沙箱。
+
+API 错误表在 MVP D16 基础上增量增加：
+
+| HTTP | code | 场景 |
+|---|---|---|
+| 503 | `workspace_source_unavailable` | 请求了已批准的 Git source，但当前部署未配置通过 M9-0 的 proxy/allowlist |
+
+输入本身非法仍使用 `400 invalid_request`；请求已入队后的 clone、checkout、资源校验或清理失败进入任务终态，不折叠成同步 503。
+
+#### P-TASK-2 输出契约
+
+产物在现有 ZIP 之上可补充**结构化产出投影**：
+
+- 变更摘要（文件数、增删行数）、文件清单与 SHA-256、测试结果摘要。
+- 事件与快照复用 P-VERIFY 的截断约束：不把完整测试输出或潜在敏感文件内容无界写入事件。
+- 最终文件 manifest 与初始/候选变更摘要可复用 M8 的可信 snapshot/diff 原语，不依赖 Agent 可写 `.git`。完整文本 diff 还需要大小、二进制、敏感内容和读取 API 契约；逐行动 history、回退和跨重启 checkpoint 才依赖 Phase 2B。
+- 敏感数据边界延续 P-SANDBOX：浏览器 profile、凭据、控制 token 不进入产物导出。
+
+**范围**：`verification` 进入 M8 首批；`workspace_source=git` 进入 M9 首批，但 M9-0 必须先关闭上述 clone egress gate；`environment`、完整文本 diff 与逐行动 history 不进入首批。
 
 ### P-GATE0-3 轨迹指标、基线与版本化（R11 提升为 Gate）
 
 **证据**：`docs/roadmap.md` R11 触发条件“比较不同 harness/模型版本”**已触发**（campaign 已在比较 4 模型 × harness）。REPORT.md §11 第 2 项定义了 Stage 2 gate 的量化门槛。
 
-**契约草案**：
+**目标契约**：
 
 - **版本化轨迹**：每条任务轨迹记录 `system_prompt_version`、`harness_version`、`tool_schema_version`、`provider`、`model`、`provider_profile_id`，进入 matrix.json 与可查询快照，使 A/B 可归因（解决 REPORT §7quater “prompt 因果未拆分”）。
 - **Gate 指标**（延续 `前沿技术深度调研-落实.md` §4.4）：客观正确率、终态唯一率、SSE 完整率、Action/Observation 按 ID 配对率、容器残留率、token（prompt/completion）、墙钟 P50/P95、重试次数、429 比例。
@@ -247,7 +309,7 @@ Gate 0 第一版实现**代码修复**和**通用**两个 profile；其余 profi
 
 ### P-RUNTIME-2 完成判定接入
 
-P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish` → verifier → （失败且未达上限）结构化反馈纠偏 → 收口。与 D6 的 `finish` 终态竞争、D4 状态机、D12 预算的交互在 P-EXP 验证后冻结。
+P-VERIFY 在此落地为 runtime 行为：`finish` → 冻结候选 → verifier → （确定失败且未达上限）结构化反馈纠偏 → 收口。取消优先；预算耗尽按既有 `limit_exceeded` 收口；验证失败与验证基础设施错误按 P-VERIFY 的冻结映射收口。
 
 ### P-RUNTIME-3 错误反馈质量
 
@@ -257,19 +319,20 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 
 **证据**：REPORT §7/§7bis——当前配置是单组全局布尔能力开关（`backend/xirang/config.py` `llm_send_strict`/`llm_send_parallel_tool_calls`/`llm_send_store`），适配器只有单一 Chat Completions 路径（`backend/xirang/llm/adapter.py`）。四个模型能力/兼容性悬殊，单组全局开关无法表达“按模型准入”。对应 roadmap **R7 部分触发**。
 
-**契约草案（解决已证明的问题，不引入 LiteLLM / 复杂路由）**：
+**目标契约（解决已证明的问题，不引入 LiteLLM / 复杂路由）**：
 
-- `ProviderProfile`：base_url、鉴权、端点能力（strict、parallel_tool_calls、usage 保证、tool_choice 支持、上下文窗口、重试策略、TPM/RPM 负载边界如 Groq 免费层 TPM=8000）。
-- `ModelProfile`：模型名、所属 provider、准入状态（**已验证 / 实验 / 不兼容**）、已验证场景集、已知失败指纹、推荐/默认标记。
-- **准入清单（用户裁定，已确认）**：**仅百炼 `qwen3.7-flash` 标 `已验证`**（Stage 2 gate 达标：pytest 10/10 真实退出码 + 测试文件未改、TODO 5/5、并发 3/3）；Groq `gpt-oss-20b`/`gpt-oss-120b`/`llama-3.3-70b` 标 `实验`（工具调用格式与 Groq 严格校验不兼容，非平台缺陷）。准入状态变更须有 verifier 强化证据。
+- `ProviderProfile`：稳定 ID、base URL 模式、鉴权方式引用、端点能力（strict、parallel tool calls、usage、tool_choice）和按错误类别区分的重试策略。API Key 仍只来自控制面环境，不进入 profile 序列化、事件或日志。
+- `ModelProfile`：模型名、所属 provider、准入状态（**已验证基线 / 实验 / 不兼容**）、已验证场景集、已知失败指纹、证据时间、harness/tool schema 版本和推荐标记。模型别名可能漂移，准入结论必须绑定测试时间与轨迹版本，不能宣称永久能力。
+- **准入清单（用户裁定，已确认）**：百炼 `qwen3.7-flash` 在 2026-07-26 的固定 campaign/harness 基线上标 `已验证基线`（Stage 2 gate 达标：pytest 10/10 真实退出码 + 测试文件未改、TODO 5/5、并发 3/3）；Groq `gpt-oss-20b`/`gpt-oss-120b`/`llama-3.3-70b` 标 `实验`。准入状态变更须有 verifier 强化证据。
+- **首批装配**：composition root 从启动配置解析一个活动 `ProviderProfile + ModelProfile` 并注入全部 Worker。任务快照记录该解析结果，但 `POST /tasks` 不增加逐任务 provider/model 选择字段。多 profile 注册表是能力描述，不是自动路由器。
 - **429 与模型错误分离**：profile 显式区分供应商负载边界（可重试、可节流缓解）与模型能力/契约不兼容（重试无用），避免把 429 当模型能力（REPORT §7quater 明确要求）。
 - **不做**：LiteLLM、自动多模型路由、自动降级——这些进实验轨/roadmap R7，先解决“按模型准入 + 能力声明”这一已证明的问题。
 
 ---
 
-## Phase 2B — 可靠性与调度（实验/设计候选，未批准）
+## Phase 2B — 可靠性与调度（Deferred / Roadmap）
 
-对应 roadmap **R1**。REPORT 证据显示这尚未成为线上故障，但属明确扩展边界，且是 steering 持久化、多任务、重启恢复的共同前置。**先做架构设计与原型，不急于实现。**
+对应 roadmap **R1**。REPORT 证据显示这尚未成为真实故障，因此本轮不实现；它仍是 steering 持久化、多控制面和重启恢复的共同前置。
 
 ### P-RELIABILITY-1 并发能力的正确认识（订正误读）
 
@@ -286,6 +349,23 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 ### P-RELIABILITY-3 资源感知调度与容量基准
 
 资源感知调度、优先级、公平性、租约、尾延迟的容量基准。延续 REPORT §7ter 压力测试框架（scripted 模型 × 真实 Docker，后台高频采样容器峰值）。
+
+### P-RELIABILITY-4 工作区版本管控与 Checkpoint（依赖持久化前置）
+
+**现状订正**：MVP 为每个任务创建一个容器，`/workspace` 文件系统会跨多次 `bash` exec 持续存在；无状态的是每次 `bash -lc` 的 shell 进程状态（cwd、环境变量、后台进程），不是工作区文件。exec 通道失效时整个容器才会被销毁。当前真正缺少的是平台可信的逐行动 diff、版本历史、可回退 checkpoint，以及控制面重启后的工作区恢复。
+
+**依赖拆分**：M8 为 verifier 生成初始/候选快照和可信 diff，不需要改写 D8/D9，也不自动升级为通用 checkpoint。任务内逐行动 diff 可以在后续独立 gate 中复用该能力；跨进程恢复、暂停/继续和耐久 checkpoint 才依赖 P-RELIABILITY-2。第二轮首批不实现通用工作区版本历史。
+
+**设计方向（原型先行）**：
+
+- 平台权威历史不得依赖 Agent 可写工作区内的 `.git`；Agent 与 `.git` 同 UID 时可删除或伪造它。
+- 首选方向是通过受信归档通道生成内容寻址的 manifest/snapshot，并以 task/event/candidate ID 关联到控制面元数据。上传仓库原有 `.git` 只能作为任务数据，不能充当平台审计账本。
+- verifier 用初始快照与冻结候选做确定性 diff；未来逐行动 checkpoint 可复用相同快照原语，但必须另行定义存储上限、回收和恢复原子性。
+- 产物是否附带平台生成的版本历史属于独立产品契约，当前不承诺。
+
+**与安全不变量的关系**：平台元数据必须位于 Agent 不可写边界之外；这与“沙箱即防线、不做命令白名单”不冲突，也避免用命令审查假装保护 `.git`。
+
+**触发**：M8 先交付候选级 snapshot/diff；当 Phase 2B 启动耐久 TaskStore、Worker 所有权和恢复时，再扩展为逐行动 history、checkpoint 与跨重启恢复。roadmap R1 已包含后半部分。
 
 ---
 
@@ -316,11 +396,11 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 
 本节定义两条自建镜像技术栈：**`interactive-browser`（浏览器生产主线，CDP 优先，无桌面）**和 **`interactive-desktop`（兼容 profile，KasmVNC + 轻量 WM，仅用于浏览器以外的真实 GUI 程序）**。两者共享同一 Chrome sandbox 方案与安全不变量。
 
-#### P-SANDBOX-3A `interactive-browser` 镜像技术栈（浏览器生产主线，已实验验证）
+#### P-SANDBOX-3A `interactive-browser` 镜像技术栈（浏览器生产主线，功能 PoC 已验证）
 
 生产浏览器主线为无头浏览器沙箱：**容器内仅 Chrome + 一个 CDP 出口，无桌面环境、无窗口管理器、无远程桌面服务、无 nginx、无 s6**。Agent 通过 CDP/DOM/Accessibility/扩展做协议级控制；用户观察/接管由 Xirang 前端经 CDP `Page.startScreencast` 渲染。此架构对标 Devin Devbox 的"协议优先、视觉兜底"（默认无头虚拟显示，非桌面环境）。
 
-**已实验验证（2026-07-28，全硬化下运行时证据）**：Ubuntu 24.04 + Google Chrome 150（官方 .deb）+ `--headless=new`，在 `read_only=true + cap_drop=ALL + no-new-privileges + 自定义 seccomp + /config 卷 + internal bridge` 下：
+**已实验验证（2026-07-28，功能与嵌套 Chrome sandbox 证据）**：Ubuntu 24.04 + Google Chrome 150（官方 .deb）+ `--headless=new`，在 `read_only=true + cap_drop=ALL + no-new-privileges + /config 卷 + internal bridge` 下跑通。该次自定义 seccomp 文件的 `defaultAction` 是 `SCMP_ACT_ALLOW`，所以只能证明 Chrome 在这些容器约束下能启用自身 user/pid namespace sandbox，**不能**证明生产容器 seccomp 最小权限已经通过。
 
 | 组件 | 方案 | 说明 |
 |------|------|------|
@@ -333,13 +413,13 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 - CDP `/json/version` 返回 HTTP 200（Chrome 150，Protocol 1.3），`webSocketDebuggerUrl` 可用。
 - Chrome sandbox 完整：15 进程 **0 个 standalone `--no-sandbox`**；sandboxed renderer 确认在独立 user+pid namespace（`user:[4026534118]` ≠ init 的 `user:[4026531837]`）。
 - 完整 CDP 会话跑通：target 创建 → WebSocket 升级(101) → `Page.navigate` → `Page.captureScreenshot` 产出真实 PNG（6619 字节，magic `89504e47`，780×493）——"给人看"的渲染管线成立。
-- 资源：**177 MiB / 25 PIDs**（比 KasmVNC 桌面栈的 206 MiB/114 PIDs 更省，且无桌面栈固定开销）。
+- PoC 资源观测：**177 MiB / 25 PIDs**；Desktop 对照尚未可复现，不作百分比结论。
 
-**CDP 安全约束（硬要求）**：Chrome 远程调试端口仅监听 `127.0.0.1`，前置控制面 CDP Broker 负责鉴权、审计、会话锁（Agent 干活时人只读）、下载策略（`Browser.setDownloadBehavior`）、PII 过滤（cookie/header/密码字段不裸推前端）。CDP 等价于浏览器级 root，不得直接暴露容器端口。
+**CDP 安全约束（硬要求）**：Browser-0 的 Chrome 仅监听容器 loopback，证明端点未裸暴露；Browser-1 通过与浏览器共享网络命名空间的受信 Broker sidecar 连接该 loopback。Broker 的外部入口只绑定宿主 `127.0.0.1` 的随机端口并由控制面反向代理，UI 和 Agent 均不得直连 CDP。CDP 等价于浏览器级 root。
 
 **实现踩坑记录**：新版 Chrome `/json/new` 需 PUT 非 GET（Chrome 111+）；CDP HTTP 服务器只认 HTTP/1.1（HTTP/1.0 请求被拒，报 `Cannot handle request with protocol: HTTP/1.0`）。
 
-**待处理 gap（非阻塞）**：`--headless=new` vs Xvfb+headed 的最终选择需按扩展兼容性与视觉兜底需求冻结；CDP Broker 的鉴权/审计/会话锁模型属实现待定项；多任务并发内存峰值未压测。
+**待处理 gate**：先从 Docker 当前默认 profile 派生拒绝式生产 seccomp，并对允许规则做正/负向测试；在此之前不得称“全硬化”或生产可用。`--headless=new` vs Xvfb+headed 仍需按扩展兼容性与视觉兜底冻结；Broker 的目标职责已在 P-SANDBOX-6 裁定，但实现和威胁模型验证属于 Browser-1；多任务并发内存峰值未压测。
 
 #### P-SANDBOX-3B `interactive-desktop` 镜像技术栈（兼容 profile，非浏览器 GUI）
 
@@ -347,25 +427,25 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 
 **Webtop 准入结论（三份独立证据收敛）**：三轮实验（两轮 Xirang 直接测试 + 一轮第三方独立复验）一致判定 Webtop 通过功能基线但**未通过生产安全兼容 gate**。10 个 Xirang 安全不变量中 6 个硬性失败，且根因是架构性的（s6-overlay 强制 root init、Chrome wrapper 强制 `--no-sandbox`、Selkies 后端 `file_transfers` 不可关闭、master token 落日志），已于当日新构建的 digest（Ubuntu 26.04 + Chromium 150.0.7871.181）上复验确认无一修复。Webtop 的编排层模式（Docker internal network 出口阻断、named volume 持久化/隔离/清理、sudo 禁用）可借鉴，但镜像本体不进入生产依赖。完整证据见 `docs/desktop0-webtop-experiment-2026-07-28.md`。
 
-**已实验验证的兼容 profile 技术栈（2026-07-28，debian:12-slim + KasmVNC 1.4.0 + Chromium 150 + openbox，8/8 安全不变量全部同时通过），非最终锁定。** 实验详情见 `docs/desktop0-webtop-experiment-2026-07-28.md` §6。此外已验证 Hyprland 不可用于无 GPU 沙箱（aquamarine 后端无 headless 路径，直接 headless 与嵌套 weston 两种方式均崩溃）。
+**兼容 profile 候选技术栈**：`debian:12-slim` 或 Ubuntu 24.04 + KasmVNC 1.4.0 + Chromium/Chrome + openbox。此前草案把这条自建栈写成“8/8 已通过”，但所引 `docs/desktop0-webtop-experiment-2026-07-28.md` §6 实际只记录 Webtop 新 digest 复验，仓库中没有 KasmVNC 自建镜像、命令、日志或结果文件可复核。最终审计将 Desktop-0 降回**待复现实验**；技术方向保留，证据不冒充已通过。
 
-| 组件 | 首选方向 | 已验证方案 | 待确认 |
-|------|---------|-----------|--------|
-| **基础镜像** | **Ubuntu 24.04 或 debian:12-slim** | 两者均已验证可行：`debian:12-slim` + 仓库 `chromium` .deb；`ubuntu:24.04` + Google 官方 Chrome .deb（2026-07-28 实测全硬化下 Chrome sandbox 全绿） | Ubuntu 仓库的 chromium-browser 是 snap 过渡包，容器内不可用——绕开该包（用 Google 官方 .deb 或 Debian chromium .deb）即可，非硬伤。版本选型按运维偏好 |
-| **窗口管理器** | **openbox** | openbox（< 2MB，X11 stacking WM） | 已确定。Hyprland 不可用（KasmVNC 是 X11 服务器且 Debian 12 未打包）。openbox 通过 `xstartup` 脚本由 KasmVNC 启动，极轻量 |
-| **远程桌面** | **[KasmVNC](https://kasmweb.com/kasmvnc) 1.4.0** | KasmVNC 1.4.0 bookworm .deb | 已确定。单二进制 XkasmVNC（4.3MB），noVNC web 客户端，内置 basic auth，DLP 策略通过 `kasmvnc.yaml` 配置 |
-| **浏览器** | **Chromium（Debian deb）或 Google Chrome（Ubuntu 官方 .deb）** | 两条渠道均验证：SUID sandbox helper + 自定义 seccomp（放行 `clone/clone3/unshare/setns`）在全硬化下 sandbox 全绿 | sandbox 方案已定（seccomp 白名单，与 `interactive-browser` 主线共用同一 profile）。`--cap-add SYS_ADMIN` 子集、userns-remap 等替代仍可作后续优化对比，但非阻塞项 |
-| **进程模型** | **tini**（PID 1）→ **kasmvncserver** → **openbox** + **Chromium** | 全 uid 10001，0 root 进程 | 已确定。tini 只做信号转发和僵尸回收，与 Webtop 的 s6 root 进程树形成根本对比 |
+| 组件 | 目标裁决 | 当前证据 | 未关闭 gate |
+|------|---------|-----------|-------------|
+| **基础镜像** | **Ubuntu 24.04 或 debian:12-slim** | Browser PoC 只证明 Ubuntu + Google Chrome `.deb` 的功能路径；没有 Desktop 组合证据 | Desktop-0 以可复现构建、补丁维护和 Chrome 包来源选定其一并固定 digest；不得在实现中长期保留双默认 |
+| **窗口管理器** | **openbox** | 架构选择已定；仓库尚无集成运行结果，旧资源数字不得引用 | 通过 `xstartup` 启动并验证窗口、剪贴板/文件传输关闭和进程树 |
+| **远程桌面** | **[KasmVNC](https://kasmweb.com/kasmvnc) 1.4.0** | 上游包/文档可用性证据，不等于 Xirang 安全 gate | 认证/DLP 声明不能替代控制面 enforcement；必须做后端负向验证 |
+| **浏览器** | **Chromium（Debian deb）或 Google Chrome（Ubuntu 官方 `.deb`）** | Chrome 自身 sandbox 的功能路径已证明；生产 default-deny seccomp 尚未证明 | 基础镜像确定时同步冻结浏览器包；不得使用 `--no-sandbox`，精确 seccomp 是 Browser/Desktop 共用 gate |
+| **进程模型** | **tini**（PID 1）→ **kasmvncserver** → **openbox** + **Chromium** | 这是目标进程树，不是已验证结果 | Desktop-0 必须用进程扫描证明全部常驻进程 uid 10001、0 root，并验证信号转发/僵尸回收 |
 
-#### 实验验证的资源基线
+#### 待复现的资源假设
 
 | 状态 | 内存 | PIDs | CPU |
 |------|------|------|-----|
-| 空闲（openbox + KasmVNC） | **50.88 MiB** | 7-9 | — |
-| Chromium about:blank | **206 MiB** | 114 | — |
-| 镜像大小 | ~426 MB 压缩 / ~1.56 GB 解压 | — | — |
+| 空闲（openbox + KasmVNC） | 草案曾记录 50.88 MiB | 草案曾记录 7-9 | 仓库内无可复核日志，不能作准入基线 |
+| Chromium about:blank | 草案曾记录 206 MiB | 草案曾记录 114 | 必须由 Desktop-0 脚本重新测量 |
+| 镜像大小 | 草案曾记录 ~426 MB 压缩 / ~1.56 GB 解压 | — | 必须记录固定 digest 与 OCI size 后再采用 |
 
-**对比 Webtop**：空闲 697 MiB / 145 PIDs（Xirang 自建仅为其 7.3%）；Chromium 空白页 637 MiB / 229 PIDs（Xirang 自建仅为其 32.3%）。
+**Webtop 已测对照**：空闲 **658–697 MiB** / **125–145 PIDs**（Digest `070b923d...`、X11/Xvfb、1920×1080；全波动范围见实验报告，X11 541.7–875.1 MiB、Wayland 197.5 MiB）。Xirang 自建 Desktop 必须按相同条件复测后才能比较。
 
 #### Chrome Sandbox 方案（已定，与 `interactive-browser` 主线共用）
 
@@ -373,7 +453,7 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 
 **错误做法（Webtop 路径）**：`--no-sandbox` 或 `--privileged`——直接拆除安全边界。
 
-**已验证的一种可行路径**：自定义 seccomp profile，仅添加 Chrome sandbox 必需的 syscall：
+**PoC 已证明的兼容方向**：放宽容器 seccomp 后 Chrome 能建立自身 user/pid namespace。当前仓库中的 `sandbox/browser/xirang-chrome-seccomp.json` 使用 `defaultAction: SCMP_ACT_ALLOW`，其中列出的 syscall 在该默认动作下不是最小放行规则，只是意图说明：
 
 ```json
 // xirang-chrome-seccomp.json
@@ -383,15 +463,13 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 }
 ```
 
-搭配 SUID sandbox helper（`chmod 4755 /usr/lib/chromium/chromium-sandbox`），已在 `read_only=true + cap_drop=ALL + no-new-privileges` 叠加下验证通过（8 个 chromium 子进程全部无 `--no-sandbox`，DOM 正常渲染）。
+该 PoC 观察到 Chromium/Chrome 子进程无 standalone `--no-sandbox`，并进入独立 user/pid namespace；这证明浏览器自身 sandbox 可用，不证明容器 seccomp 已最小化。
 
-**已验证的两条基础镜像路径**（sandbox helper 均就位、seccomp 方案均通过）：
-- Debian 12 apt 源 `chromium` + `chromium-sandbox` 包（SUID helper `/usr/lib/chromium/chrome-sandbox`）。
-- Ubuntu 24.04 + Google 官方 Chrome `.deb`（自带 SUID helper `/opt/google/chrome/chrome-sandbox`，不碰 snap）。`interactive-browser` 主线骨架即用此路径（`sandbox/browser/`）。
+**已留存可复核骨架**：Ubuntu 24.04 + Google 官方 Chrome `.deb`（`sandbox/browser/`）。Debian 12 + Chromium 可继续作为 Desktop 候选，但必须在仓库内补齐构建文件和同一套 gate 结果后才能标为已验证。
 
-**曾考虑、已排除的替代**：`--cap-add SYS_ADMIN`（capability 粒度过粗）、`userns-remap`（增加 Docker daemon 配置复杂度且与只读根/cap_drop 叠加收益不明）——seccomp 增量放行四个 syscall 是最小、最贴合安全不变量的方案。
+`--cap-add SYS_ADMIN` 粒度过粗，不作为默认方案；`userns-remap`/rootless runtime 可作为对照实验，但不能在没有数据时宣称已排除。
 
-**结论**：seccomp 增量放行 `clone/clone3/unshare/setns` + SUID helper 为**已定生产路径**，`interactive-browser` 与 `interactive-desktop` 两个 profile 共用。骨架 profile 用 `defaultAction: ALLOW` 仅为 PoC；生产应基于 Docker 默认拒绝式 profile 增量放行这四个 syscall。
+**结论**：Chrome 自身 sandbox 必须保持启用；当前宽松 profile 仅是 PoC。生产候选应从当前 Docker daemon 实际使用的默认拒绝式 profile 派生，仅添加经参数约束和负向测试证明必要的规则，并同时验证宿主/私网、危险 namespace 与非预期 syscall 仍被拒绝。该 profile 通过前 Browser-0/Desktop-0 只能算功能证据。
 
 #### 与 Webtop 的架构对比
 
@@ -401,13 +479,13 @@ P-GATE0-2 的 verifier-gated completion 在此落地为 runtime 行为：`finish
 | root 进程 | 28/68 为 root | **0（全部 uid 10001）** |
 | 根文件系统 | 可写（/etc、/usr/share 启动期写入） | **只读**（仅 /config volume 可写） |
 | 特权 | 需要 CAP_CHOWN/SETGID/SETUID | **cap_drop=ALL** |
-| 桌面环境 | XFCE（~500MB，空闲 697 MiB 起，145 PIDs） | **openbox**（< 2MB，含 KasmVNC 空闲 **51 MiB，9 PIDs**） |
+| 桌面环境 | XFCE（已测空闲 **658–697 MiB**、**125–145 PIDs**） | **openbox**（候选；资源待复测） |
 | 远程显示 | Selkies（GStreamer + nginx + WebRTC） | **KasmVNC 1.4.0**（单二进制 XkasmVNC 4.3MB，noVNC web 客户端） |
 | 文件传输 | 后端 `none=true` 无效，回退 upload/download | **KasmVNC DLP 策略**（kasmvnc.yaml，需后端负向验证——参考 Webtop 教训） |
 | 令牌安全 | master token 明文落日志 + 世界可读环境文件 | **VNC 密码 0 次出现在 logs/env**（basic auth 在认证握手完成即丢弃） |
 | Chrome | wrapper 自动注入 `--no-sandbox` | **SUID sandbox + 自定义 seccomp（4 syscall），8 子进程 0 个 --no-sandbox** |
 | 启动写入 | 写 /etc、/usr/share、/config/ssl | **仅写 /config/.ssl**（显式 volume），其他零写入 |
-| Chromium 空白页 | 637 MiB / 229 PIDs | **206 MiB / 114 PIDs**（仅为 Webtop 的 32%/50%） |
+| Chromium 空白页 | 637 MiB / 229 PIDs | 待用固定自建 digest 复测 |
 
 #### 生产镜像约束
 
@@ -459,22 +537,22 @@ agent_control -> handover_requested -> user_control
 
 显示 transport 按 profile 区分：
 
-- **`interactive-browser`（主线）**：Agent 走 CDP/DOM/扩展；用户观察走 CDP `Page.startScreencast` 截帧到前端 Canvas，接管走 CDP `Input.dispatch*`。Chrome 远程调试端口仅监听 `127.0.0.1`，不直接暴露容器端口，必须经控制面的 **CDP Broker** 中转——Broker 负责鉴权、审计、会话锁（Agent 干活时用户默认只读）、下载策略（`Browser.setDownloadBehavior`）和 PII 过滤（cookie/header/密码字段不裸推前端）。CDP 等价于浏览器级 root，是文件传输/下载/剪贴板 enforcement 的唯一 enforcement point。
-- **`interactive-desktop`（兼容 profile）**：显示 transport 为 KasmVNC（WebRTC + WebSocket，单二进制部署，内置 DLP）。远程显示端点不直接暴露容器端口，必须经控制面授权和反向代理。KasmVNC 的 DLP 功能作为文件传输/剪贴板 enforcement 的第一道防线，控制面代理作为第二道（双重保障）。
+- **`interactive-browser`（主线）**：Agent 走 CDP/DOM/扩展；用户观察走 CDP `Page.startScreencast`，接管走 `Input.dispatch*`。Chrome 只监听共享网络命名空间的 loopback；受信 Broker sidecar 是唯一 CDP 客户端和 enforcement point，外部仅经控制面反向代理访问。
+- **`interactive-desktop`（兼容 profile）**：显示 transport 为 KasmVNC。远程显示端点不直接暴露，必须经控制面授权和反向代理；文件传输、剪贴板和上传下载以控制面策略为权威。KasmVNC 的 DLP 配置只能作为纵深防御，负向请求未验证前不能计入安全通过。
 
 ### P-SANDBOX-5 原型验收
 
 #### Browser-0：`interactive-browser` 功能基线（已实验验证 2026-07-28）
 
-验收对象为 Xirang 自建的 `xirang-interactive-browser` 镜像（Chrome + 可选 Xvfb + CDP 出口，无桌面/WM/VNC，固定 digest）。以下各项已在全硬化容器（`read_only=true` + `cap_drop=ALL` + `no-new-privileges` + 自定义 seccomp + `/config` volume + internal bridge）上用运行时证据验证：
+验收对象为 Xirang 自建的 `xirang-interactive-browser` 镜像（Chrome + 可选 Xvfb + CDP 出口，无桌面/WM/VNC，固定 digest）。以下功能与容器控制组合已有运行时证据；由于所用 seccomp 为 `defaultAction: ALLOW`，本 gate 不等于生产安全 gate：
 
 1. 容器以 uid 10001 启动，PID 1 为 tini；全进程 uid 10001，**0 root 常驻进程**（15 chrome 进程 + tini）。
 2. `--headless=new` Chrome 的 CDP 端点 `/json/version` 返回 **HTTP 200**（Chrome 150，Protocol 1.3）；端口仅监听 `127.0.0.1`。
-3. Chrome sandbox 完整：全进程 **0 个 standalone `--no-sandbox`**；sandboxed renderer 确认在独立 user+pid namespace（与 init 不同）。自定义 seccomp（放行 `clone/clone3/unshare/setns`）恢复 userns sandbox，Docker 默认 profile 会 block。
+3. Chrome 自身 sandbox 生效：全进程 **0 个 standalone `--no-sandbox`**；sandboxed renderer 确认在独立 user+pid namespace（与 init 不同）。生产 default-deny seccomp 尚未验收。
 4. 完整 CDP 会话跑通：target WebSocket 升级（HTTP 101）→ `Page.navigate` → `Page.captureScreenshot` 产出真实 PNG（magic `89504e47`，780×493）——用户观察的 screencast/screenshot 渲染管线成立。
 5. 默认无网络（internal bridge），`/dev/tcp` 连公网 IP 返回 "Network is unreachable"，DNS 解析失败。
 6. 显式 named volume 挂载 `/config`，marker 持久化/跨容器复用/跨任务隔离/终态清理 0 残留（登录态 cookie/localStorage 落此卷）。
-7. 资源基线：全硬化 headless Chrome + CDP alive **177 MiB / 25 PIDs**（较桌面 profile 的 206 MiB/114 PIDs 更省，且无桌面栈固定开销）。
+7. PoC 资源观测：headless Chrome + CDP alive **177 MiB / 25 PIDs**；只代表本机单实例测点，不是容量 SLO。
 
 **Browser-1（交互与故障，后续阶段）**：CDP Broker 鉴权/审计/会话锁；Agent 与用户同一 Chrome 会话；控制权 epoch 状态机；用户断线重连不创建第二会话；崩溃/断线/取消故障注入后无残留；并发任务 cookie/cache/download/profile 隔离；`--headless=new` vs Xvfb+headed 的扩展兼容性与资源对比后冻结默认值。
 
@@ -482,9 +560,11 @@ agent_control -> handover_requested -> user_control
 
 验收对象为 Xirang 自建的 `xirang-interactive-desktop` 镜像（openbox + KasmVNC + Chromium，固定 digest），仅用于浏览器以外的真实 GUI 程序，分两阶段：
 
-#### Desktop-0：功能基线（已实验验证 8/8 通过）
+#### Desktop-0：功能基线（待仓库内复现）
 
-1. 冷拉取镜像（~426 MB 压缩），容器以 uid 10001 启动 kasmvncserver，openbox + KasmVNC 就绪。
+以下是待执行的验收清单，不是已通过记录：
+
+1. 固定镜像 digest 与 OCI size；容器以 uid 10001 启动 kasmvncserver，openbox + KasmVNC 就绪。
 2. 容器内所有用户态进程（tini、kasmvncserver、Xvnc、openbox）均为非 root。**0 root 常驻进程**。PID 1 为 uid 10001 的 tini。
 3. 只读根 + `cap_drop=ALL` + `no-new-privileges` 三件套下，openbox + KasmVNC 均正常启动。
 4. Chromium 启动后所有子进程参数中**不含 `--no-sandbox`**（仅 1 个非沙箱 zygote 的 `--no-zygote-sandbox` 属正常架构）。以 `--headless --disable-gpu --dump-dom about:blank` 测试 exit 0。
@@ -492,7 +572,7 @@ agent_control -> handover_requested -> user_control
 6. Chromium 在 openbox 桌面中正常打开，浏览器画面与 KasmVNC 显示的桌面一致。
 7. 默认无网络（internal bridge），公网不可达。
 8. 显式 named volume 挂载 `/config`，marker 持久化/跨容器复用/跨任务隔离/终态清理 0 残留。
-9. 空闲资源基线：~51 MiB / 9 PIDs；Chromium 空白页：~206 MiB / 114 PIDs。
+9. 记录空闲与 Chromium/Chrome 真实页面的内存、PIDs、启动时间和显示带宽；不得沿用未归档的 51/206 MiB 草案数字。
 
 #### Desktop-1：交互与故障（后续阶段）
 
@@ -507,13 +587,47 @@ agent_control -> handover_requested -> user_control
 
 安全不变量（延续 `docs/spec-phase2.md` §1 与 §7.2；未来强隔离候选见 roadmap R5）：非 root、禁特权/提权、不挂载宿主敏感路径或容器控制接口、任务间独立 profile、Chrome sandbox 不因容器默认 `--no-sandbox`；LLM/API 凭据不进浏览器 profile 或沙箱。Desktop 任务身份与临时令牌：任务级绑定、短生命周期、断线/取消后失效、不可跨任务复用、不暴露控制面/宿主权限。
 
-> `interactive-browser` 与 `interactive-desktop` 均已进入 Phase 2 产品设计范围。`interactive-browser` 的 Browser-0 功能基线已用运行时证据验证，但 Browser-1（CDP Broker、控制权、故障回收）与 `docs/ui-design-phase2.md` 的 Browser gates 通过后才能标记为 implemented/available；`interactive-desktop` 兼容 profile 同理受 Desktop gates 约束。
+> `interactive-browser` 与 `interactive-desktop` 均已进入 Phase 2 产品设计范围。`interactive-browser` 只有功能 PoC 证据，生产 seccomp 与 Browser-1 尚未通过；`interactive-desktop` 的 Desktop-0 还缺仓库内可复现证据。两者都不得标记 implemented/available。
+
+### P-SANDBOX-6 CDP Broker（`interactive-browser` 控制层 enforcement）
+
+CDP 端点等价于浏览器级 root：能读写 DOM、cookie、storage、发起导航与下载、注入输入。Browser-1 采用**每任务受信 Broker sidecar**：它与 Chrome 共享网络命名空间以访问 Chrome loopback，但不共享浏览器文件系统或凭据；Broker 入口只发布到宿主 `127.0.0.1` 随机端口并由控制面反向代理。Agent 与用户 UI 都只能经 Broker，Browser 容器不发布 CDP 端口。
+
+```text
+Agent 自动化 ──┐
+               ├──→ 控制面 API ──→ task Broker sidecar ──→ Chrome loopback:9222
+用户 UI ───────┘                 （共享 netns；独立文件系统）
+        Broker 职责：
+        ├─ 鉴权：校验连接者身份与其对该 task Chrome 的授权
+        ├─ 会话锁：enforce 控制权 epoch 状态机（见 P-SANDBOX-4）——
+        │         Agent 干活时用户默认只读；user_control 时暂停 Agent 的 Input 注入
+        ├─ 下载策略：拦截 Browser.setDownloadBehavior，下载落独立 /downloads 任务卷，
+        │         默认不直接回传前端，导出走独立审批路径
+        ├─ PII 过滤：cookie/header/密码字段不随 CDP 事件裸推前端
+        └─ 审计：navigate/click/input/download 进事件流，可回放
+```
+
+#### 关键设计决策（已裁定）
+
+- **统一走 Broker**（用户裁定）：Agent 的 CDP 连接与用户 UI 的 screencast 帧流（`Page.startScreencast`）**都经同一个 Broker**，不开第二条旁路通道——保证单一 enforcement point，审计、会话锁、PII 过滤对两条路径一致生效。
+- **下载：默认落受控目录 + 审批导出**（用户裁定）：不默认全禁，也不直接回传前端。下载写入独立的 task-scoped `/downloads` 卷；该卷与浏览器 profile `/config` 分离，产物经独立导出 API 审批后返回，绝不整卷导出 `/config`。
+- **Broker 与浏览器分离**：Broker 是控制面管理的受信 sidecar，不烘焙进 Browser 镜像；Browser 容器仍只有 Chrome。两个容器作为同一任务资源组创建、停止、删除和审计，任一终态必须同时清理。
+- **同一 Chrome 会话**：Agent 的 CDP 连接与用户 screencast 指向**同一个 target**，不是两个浏览器实例——兑现「断线重连不创建第二会话」不变量（P-SANDBOX-4）。
+- **Broker token 策略**：连接 Broker 需短生命周期 bearer token，由控制面在任务启动时签发，task-scoped、绑定 `control_epoch`；token 不落工作区/事件/日志（延续 P-PROVIDER 凭据不外泄不变量）。控制权变更（接管/归还）时轮换或重签，旧 epoch 的 token 立即失效；任务终态/取消后所有 token 失效，不可跨任务复用。Chrome loopback 的 CDP 端点本身不设 token（仅 Broker 可达），token 边界在 Broker 入口。
+
+#### 与 R4 的关系
+
+R4 Egress Proxy 管**网络层**出口（Chrome 能访问哪些站点），CDP Broker 管**控制层**访问（谁能操作 Chrome、如何观察/接管）。两者是 `interactive-browser` 联网干活的两道正交关卡，缺一不可：只有 R4 没有 Broker，CDP 裸暴露；只有 Broker 没有 R4，浏览器能任意出网。
+
+#### Browser-1 验收（后续阶段）
+
+CDP Broker 的鉴权、会话锁（Agent 干活时用户只读）、下载审批、PII 过滤、审计，以及控制权 epoch 状态机、断线重连不建第二会话、崩溃/断线/取消故障回收，均在 Browser-1 gate 验收（见 `docs/ui-design-phase2.md` Gate Browser-1）。
 
 ---
 
 ## UI Track — Cloud Agent 任务工作台
 
-UI 可与 Runtime、Reliability、Sandbox 并行开发，不替代底层架构工作；但它是一等产品能力和可观察性边界。完整前端设计、复用证据、PoC gate 和未决问题见 `docs/ui-design-phase2.md`。
+UI 可与 Runtime、Reliability、Sandbox 并行开发，不替代底层架构工作；但它是一等产品能力和可观察性边界。完整前端设计、复用证据和后续 gate 见 `docs/ui-design-phase2.md`。
 
 ### P-UI-1 开源基座与技术栈
 
@@ -523,7 +637,7 @@ UI 可与 Runtime、Reliability、Sandbox 并行开发，不替代底层架构�
 - 复核包：`@openhands/agent-canvas@1.6.1`，MIT。
 - 锁定兼容栈：React 19、React Router 7、Zustand、TanStack Query、Monaco、xterm.js、Lucide、Vitest、Playwright。
 - 复用：可调整工作台壳、conversation/tool card 表现层、Files、Diff、只读 Terminal、Browser screenshot 外壳、Tabs/Sidebar 和测试基础。
-- 不采用：OpenHands Runtime、Agent Server、Socket.IO、store/service、鉴权、Git、MCP、Automation 与 ACP 任务模型。
+- 不采用：OpenHands Runtime、Agent Server、Socket.IO、store/service、鉴权、OpenHands Git/MCP/Automation 与 ACP 领域模型。Xirang 自有的 M9 Git source 只复用表现层，不复用这些协议或 store。
 
 Agent Canvas 当前 Browser 只渲染 `screenshotSrc`，Terminal 设置 `disableStdin: true`。因此这两个组件只能作为表现层输入，不能被描述为现成交互式 Desktop/Terminal。
 
@@ -555,7 +669,7 @@ Timeline / Workspace / Desktop / Artifacts
 
 ### P-UI-4 三层完成状态与模型可见性
 
-工作台顶部和终态卡同时呈现：
+工作台必须呈现以下语义，但信息层级、位置和交互形式由 `docs/ui-design-phase2.md` 定义，不要求全部作为顶部常驻字段同权展示：
 
 - 平台生命周期。
 - Agent `finish` 声明。
@@ -578,7 +692,7 @@ UI 消费 P-SANDBOX-4 的显示状态、控制状态与 `control_epoch`：
 ### P-UI-6 PoC gates
 
 - **UI-0**：不启动 OpenHands Agent Server 即可运行提取的 UI islands；bundle 不包含 OpenHands Socket.IO/Automation 路径；许可证清单完整。
-- **UI-1**：真实 Xirang API 下覆盖创建、六状态、七事件、取消、SSE 重连、产物；重复/乱序/缺口/schema 冲突故障注入可重复。
+- **UI-1**：真实 Xirang API 下覆盖空/ZIP/Git 创建、六状态、七个 MVP 事件、取消、SSE 重连、产物；重复/乱序/缺口/schema 冲突故障注入可重复。
 - **UI-2**：按 `tool_call_id` 完成因果投影，平台/Agent/verifier 三层组合测试完整，四模型失败指纹可区分。
 - **Desktop-0/1**：共享 Chrome、接管 epoch、默认拒网、受控出口、故障回收与资源基准通过。
 
@@ -621,9 +735,9 @@ UI 消费 P-SANDBOX-4 的显示状态、控制状态与 `control_epoch`：
 - `docs/implementation-plan.md` 已归档为 `docs/archive/implementation-plan-mvp-v1.md`（本轮已执行，纯 rename）。
 - `spec.md` / `docs/design.md` 已加“MVP / v1 阶段说明 + Phase 2 链接”（本轮已执行）。
 - `sandbox/README.md` 对旧路径的引用已修正为归档路径（本轮已执行）。
-- Gate 0 的 P-GATE0-1（`tool_call_id`）获批时，同步修订 `docs/design.md` D6/D10/D16 与 `spec.md` 成功标准的配对描述，并作废前端设计文档的相邻配对方案（§0 晋级规则）。
+- P-GATE0-1 实现后，以 Phase 2 契约和测试记录新增字段；MVP D6/D10/D16 继续作为历史基线，不原地改写。前端新实现只按 `tool_call_id` 配对。
 - `调研报告/` 三份前端设计规范中越过 SOT 的 steering/planning“核心·C 可用”与 approval 层，按实验轨状态同步降级（不标为可用），待各自实验晋级后再更新。
 
 ## P-BASELINE 与 MVP 测试基线的关系
 
-Phase 2 实现时，MVP 确定性基线必须持续通过，作为回归护栏：**153 单元 + 85 非 Docker 集成 + 33 Docker 集成，Ruff/format/mypy 干净**（第 0 轮实测；注：`campaign/REPORT.md` §8 记录的 152/mypy 失败为其执笔时状态，`.venv` 已修复、mypy 现通过，REPORT 待同步订正——见证据矩阵）。scripted 模型 × 真实 Docker 的平台语义矩阵 31/31、压力测试 202 任务 0 残留同样作为可无网络重跑的基线。Phase 2 新能力新增独立测试，不修改 MVP 既有断言语义；Gate 0 取代性变更（`tool_call_id`）按晋级规则同步修订对应测试。
+Phase 2 实现时，`uv run python scripts/verify.py --docker` 必须持续通过，作为会随测试增长的回归护栏；历史测试数量只记录在证据矩阵，不写成长期契约。scripted 模型 × 真实 Docker 的平台语义矩阵与压力测试继续作为无网络基线。Phase 2 新能力新增独立测试，不放宽 MVP 断言。

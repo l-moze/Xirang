@@ -1,10 +1,12 @@
 # 息壤 Phase 2 可审计证据矩阵（Auditable Evidence Matrix）
 
-> 状态：**Proposed / Draft（第 2 轮设计产出），证据参考资料，非规范性契约。**
+> 状态：**Audited Reference（更新至 2026-07-29），证据参考资料，非规范性契约。**
 >
-> 本文件把 Phase 2 规划涉及的每一条实质性主张按证据等级分类，供团队判断"哪些可以安全地据以设计"。它**不替代**当前 Active 的 `spec.md` / `docs/design.md`，也不替代 Proposed 的 `docs/spec-phase2.md` / `docs/design-phase2.md` / `docs/ui-design-phase2.md`。任何能力进入实现前仍须遵循 `docs/spec-phase2.md` §0 的逐项晋级流程；本文件本身不构成产品承诺。
+> 本文件把 Phase 2 规划涉及的实质性主张按证据等级分类，供团队判断“哪些可以安全地据以设计”。它不替代 MVP 已实现基线，也不替代 Phase 2 已批准目标契约。实现范围和状态以 `docs/spec-phase2.md` §0 为准；本文件本身不构成产品承诺。
 >
 > 编制日期：2026-07-27。所有行均标注来源文件与（尽可能的）章节/行号。
+>
+> **可移植性边界**：`campaign/REPORT.md` 与原始运行目录被 `.gitignore` 排除，只存在于当前工作区。它们可作为本次审计的原始来源，但不能作为新 clone/CI 的唯一门禁输入；第二轮 M6 必须把必要轨迹脱敏后固化到受版本控制的 fixture。仓库内不存在的日志、镜像或命令不得标为“直接观测已通过”。
 
 ---
 
@@ -36,7 +38,7 @@
 | **容器峰值恒等于并发上限**（并发 3/4/6→峰值 3/4/6），0.2s 高频采样验证，`max_concurrent_tasks` 为硬约束 | `直接观测` | §7ter(L318-322)、§9(L423-425) | 并发上限是可信硬边界，无超额创建 |
 | **背压守恒**：60 突发提交 = 7 接纳 + 53 拒绝（`accepted+429==burst`），有界队列不超额不丢任务 | `直接观测` | §7ter(L313)、§10(L442-443) | 背压语义确定，可作为 Phase 2 队列行为基准 |
 | 取消风暴（30 任务同时取消）、负载下关闭（D13）均全部收口、0 残留 | `直接观测` | §7ter(L314-315,L325-327) | 取消/关闭兜底清理在高负载下生效 |
-| 离线确定性基线：**152 unit + 85 非 Docker 集成 + 33 Docker 集成全绿**；ruff/format 通过 | `直接观测` | §1(L46-48)、§8(L408) | 可无网络重跑的可证伪平台契约保证 |
+| 离线确定性基线：**153 unit + 85 非 Docker 集成 + 33 Docker 集成全绿**；ruff/format 通过 | `直接观测` | §1(L46-48)、§8(L408) | 可无网络重跑的可证伪平台契约保证 |
 | scripted×真实 Docker 语义矩阵 **31/31 收口、31/31 正确、0 残留**（覆盖熔断/预算/超时/背压/取消/导入导出） | `直接观测` | §8(L410-414) | 平台侧确定性语义与供应商可用性解耦 |
 | 隔离不变量由 33 项 Docker 集成测试覆盖（非 root、只读根、network=none、内存/CPU/pids/tmpfs 限额、启动探针） | `直接观测` | §9(L427-428) | Phase 2 安全隔离的既有测试覆盖面 |
 | 凭据卫生：全键值扫描确认产物/JSON/事件/报告无完整 key 明文；`.env`、`campaign/` 均被 `.gitignore` 排除 | `直接观测` | §9(L429-433)、报告开头(L9-10) | 凭据处理达标，可延续到 Phase 2 |
@@ -149,7 +151,7 @@
 
 1. 采用 Agent Canvas 的布局、Timeline 表现层、Files、Diff、只读 Terminal、Browser screenshot 外壳和测试基础作为**提取式 UI 上游**。
 2. 自研 Xirang REST/SSE Adapter、Normalized Store、事件对账、三层完成状态和 Desktop 控制。
-3. 不采用 OpenHands Runtime、Agent Server、Socket.IO transport、TaskStore、鉴权、Git/MCP/Automation 领域模型。
+3. 不采用 OpenHands Runtime、Agent Server、Socket.IO transport、TaskStore、鉴权以及 OpenHands Git/MCP/Automation 领域模型；Xirang M9 Git source 是独立的平台契约。
 4. 该裁定仍受 `docs/ui-design-phase2.md` 的 UI-0 gate 约束；若解除耦合成本高于重写，则保留交互参考并自研对应组件。
 
 ### 5.4 旧 `ghcr.io/opendevin/sandbox` 制品核实（已拒绝）
@@ -215,11 +217,11 @@ OpenHands 当前运行时已经从旧 `opendevin/sandbox` 制品演进到独立 
 | 显式 task-scoped `/config` volume owner 为 10001:10001；同任务重启 marker/SSL key 保留，第二任务独立卷不可见 marker | `直接观测` | 两个命名卷、三个容器生命周期中的 inspect/stat | managed volume 可实现恢复与隔离；`/config/ssl/cert.key` 证明该卷不得整体导出或跨任务复用 |
 | 补测删除 2 容器、2 卷、1 internal network 用时 1.87s，label 下 0 残留 | `直接观测` | 精确资源名删除和三类 label 查询 | 实验清理通过；平台仍需实现 volume ledger 和所有终态清理 |
 | 256/512/1024 MiB shm × 1/1.5/2 GiB memory × 真实页面/多标签/崩溃恢复 | `尚未验证` | `docs/desktop0-webtop-experiment-2026-07-28.md` §3.7 | 官方 1 GiB 示例和本轮空闲值都不足以冻结生产默认 |
-| **`interactive-browser` 主线 Browser-0 全硬化验证**：PID 1=tini(uid 10001)、0 root 进程、CDP `/json/version` HTTP 200、全进程 0 个 standalone `--no-sandbox`、renderer 在独立 user+pid namespace、真实 PNG 截图、177 MiB/25 PIDs | `直接观测` | `sandbox/browser/` 自建镜像 + 全硬化容器运行时（`read_only`+`cap_drop=ALL`+`no-new-privileges`+自定义 seccomp+internal bridge） | 浏览器主线镜像可满足全部安全不变量；CDP screencast 渲染管线成立，无需桌面栈 |
-| **自建 `interactive-desktop` 兼容镜像 8/8 安全不变量通过**（debian:12-slim + KasmVNC 1.4.0 + Chromium 150 + openbox）：空闲 ~51 MiB/9 PIDs、Chromium 空白页 206 MiB/114 PIDs | `直接观测` | `docs/desktop0-webtop-experiment-2026-07-28.md` §6 | 兼容 profile 显示栈锁定 KasmVNC+openbox；资源为 Webtop 的 7–32% |
-| **Chrome sandbox seccomp 方案**：自定义 seccomp 放行 `clone/clone3/unshare/setns` + SUID helper，在全硬化下恢复 userns sandbox（Docker 默认 profile 会 block）；两条基础镜像路径均验证（debian chromium / ubuntu Google Chrome .deb） | `直接观测` | 两个 profile 的全硬化容器运行时 + B1/B2 对照实验 | Chrome sandbox 方案已定，两 profile 共用；非"待过 gate" |
+| **`interactive-browser` Browser-0 功能 PoC**：PID 1=tini(uid 10001)、0 root 进程、CDP `/json/version` HTTP 200、全进程 0 个 standalone `--no-sandbox`、renderer 在独立 user+pid namespace、真实 PNG 截图、177 MiB/25 PIDs | `直接观测`（功能）+ `尚未验证`（生产 seccomp） | `sandbox/browser/` 骨架与运行记录；其 seccomp 文件明确为 `defaultAction: SCMP_ACT_ALLOW` | 证明 Chrome 自身 sandbox 与 CDP screenshot 路径可行；不能证明容器 seccomp 最小权限，也不能把 screenshot 外推为持续 screencast/Broker 已实现 |
+| **自建 `interactive-desktop` 8/8 与 51/206 MiB 数字** | `尚未验证` | 原引用 `docs/desktop0-webtop-experiment-2026-07-28.md` §6 实际只记录 Webtop 新 digest；仓库无 KasmVNC 自建镜像、命令、日志或结果 | KasmVNC+openbox 保留为候选方向；Desktop-0 必须重新构建并归档证据，旧数字不得作基线 |
+| **Chrome production seccomp**：从 Docker 默认拒绝式 profile 精确增加 Chrome 必要规则 | `尚未验证` | 当前 `sandbox/browser/xirang-chrome-seccomp.json` 默认允许全部 syscall，四个 syscall 列表在该默认动作下不构成白名单 | 这是 Browser/Desktop 共同的安全 gate；需正向启动和危险 namespace/非预期 syscall 负向测试后才能冻结 |
 
-**工程裁定（运行证据后，2026-07-28 更新）**：Webtop 保留为功能/性能对照，不再作为默认生产派生基座。沙箱分四层，浏览器**生产主线为 `interactive-browser`**（仅 Chrome + CDP，无桌面/WM/VNC；Browser-0 已用运行时证据验证，见下表 07-28 直接观测行）；`interactive-desktop` 为**兼容 profile**，仅用于浏览器以外的真实 GUI，其显示栈已锁定 **KasmVNC 1.4.0 + openbox**（自建镜像 8/8 安全不变量通过），不再是"最小 noVNC vs 修补 Selkies"的开放选型。Chrome sandbox 方案已定（自定义 seccomp 放行 `clone/clone3/unshare/setns` + SUID helper，全硬化下 0 个 `--no-sandbox`）。
+**工程裁定（2026-07-29 最终审计）**：Webtop 保留为已证实不兼容生产边界的功能/性能对照。浏览器产品方向仍是 `interactive-browser`（Chrome + CDP，无桌面），但现有证据只放行功能 PoC，不放行 production seccomp、Broker 或平台集成。`interactive-desktop` 继续以 KasmVNC + openbox 为候选兼容 profile，Desktop-0 回到待复现。镜像方向可以裁定，安全 gate 不能靠未归档数字晋级。
 
 ---
 
@@ -260,7 +262,7 @@ OpenHands 当前运行时已经从旧 `opendevin/sandbox` 制品演进到独立 
 | **真实长上下文裁剪多轮表现未观测**：本轮未触发长上下文丢失场景（Lost-in-the-Middle 现象在息壤中未实测） | `尚未验证` | §10 未测更大边界(L449-450) |
 | **真实 Token 预算触发未达**：本轮单任务未达 200k 软上限，预算熔断在真实大任务上未被真实触发 | `尚未验证` | §10(L450) |
 | **>5 高并发真实负载未测**：真实模型仅验证到 n=3 并发；>5 需更高供应商配额补测 | `尚未验证` | §10(L439,L450) |
-| **Xirang 集成式 UI / Browser-1/Desktop-1 交互原型未构建**：Agent Canvas 已完成源码选型；`interactive-browser` Browser-0 功能基线已用运行时证据验证（CDP 200、sandbox 完整、177 MiB/25 PIDs），自建 `interactive-desktop` Desktop-0 8/8 通过；但 Xirang Adapter、事件对账、CDP Broker、Agent 与用户共享 Chrome、接管 epoch、受控出口和平台故障回收尚未经过 UI-0/Browser-1/Desktop-1 gate | `尚未验证` | 第 5 节源码/运行证据；`docs/ui-design-phase2.md` Gate UI-0/Browser-1/Desktop-1 |
+| **Xirang 集成式 UI / Browser/Desktop 平台能力未构建**：Agent Canvas 已完成源码选型；`interactive-browser` 只有功能 PoC，production seccomp 未过；`interactive-desktop` Desktop-0 缺可复现证据；Adapter、事件对账、CDP Broker、共享 Chrome、接管 epoch、受控出口和平台故障回收均未实现 | `尚未验证` | 第 5 节源码/运行证据；`docs/ui-design-phase2.md` Gate UI-0/Browser-0/1/Desktop-0/1 |
 | **prompt 1.1 收益未单独证明**：加入 `bash`/`finish` 精确工具名与禁 `apply_patch` 引导，收益需按模型重跑验证 | `尚未验证` | §11(L466-468) |
 | **usage 缺失路径回归**：本轮所有成功调用均带 usage，`gpt-oss-20b` 未观察到 usage 缺失；缺失路径(应报 `provider_protocol_error`)仍建议保留长期监控 | `尚未验证` | §6 Low/观察(L191) |
 | "多 Agent 失控烧掉 47,000+ 美元" | `尚未验证`（已被审计判定无出处） | `调研报告/审计-交叉复核.md` §一(L73) |

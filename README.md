@@ -12,13 +12,17 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 
 ## 当前阶段
 
-M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace、M4 平台闭环（调度/API/SSE/生命周期）与 M5 真实 LLM 接入已落地并完成验证。已建立产品规格、MVP 技术设计、后续扩展边界和 Agent 协作规范。
+M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace、M4 平台闭环（调度/API/SSE/生命周期）与 M5 真实 LLM 接入已落地并完成验证。MVP / v1 是当前已实现基线；Phase 2 目标契约已批准，第二轮首批开发范围为 Gate 0 Trace、Provider/Model Profile、受限 verifier、公开 Git 工作区来源（M9）与 UI-0/UI-1。批准目标不等于代码已经支持。
 
-[spec.md](./spec.md) 是当前项目唯一的产品规格；技术调研用于提供参考，不替代产品规格。
+- 当前 Active 产品规格：[spec.md](./spec.md)（MVP / v1）。
+- 当前 Active 技术设计：[docs/design.md](./docs/design.md)（MVP / v1）。
+- Phase 2 已批准目标产品与技术设计：[docs/spec-phase2.md](./docs/spec-phase2.md)、[docs/design-phase2.md](./docs/design-phase2.md)。
+- Phase 2 UI 设计：[docs/ui-design-phase2.md](./docs/ui-design-phase2.md)，采用 OpenHands Agent Canvas 提取式二开，不采用 OpenHands Runtime。
+- Phase 2 Active 实施计划：[docs/implementation-plan-v2.md](./docs/implementation-plan-v2.md)。
+- 可审计证据矩阵：[docs/phase2-evidence-matrix.md](./docs/phase2-evidence-matrix.md)，属于设计依据，不是规范性契约。`campaign/` 中的原始模型结果是本地材料且不随仓库分发；开发门禁不得只依赖该目录。
+- Desktop-0 Webtop 真实 Docker 准入实验：[docs/desktop0-webtop-experiment-2026-07-28.md](./docs/desktop0-webtop-experiment-2026-07-28.md)，记录功能基线、生产 gate 失败与资源数据。
 
-技术实现决策（协议、选型、模块拆分、预算默认值）以 [docs/design.md](./docs/design.md) 为准；它与 spec.md 冲突时，先修订 spec.md 再同步设计文档。
-
-后续扩展候选统一记录在 [docs/roadmap.md](./docs/roadmap.md)；该文件不构成当前需求、设计决策或开发计划。
+Phase 2 条款按 `docs/spec-phase2.md` §0 区分 Build now、Gated、Experimental 和 Deferred。只有通过对应实现 gate 的能力才能在本 README 标记 available；Browser/Desktop 目前仍是 gated，持久化、planning、steering、HITL 和多租户不在首批。
 
 ## 仓库结构
 
@@ -26,10 +30,19 @@ M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace、M4 平台闭环（
 .
 ├── README.md       # 项目入口
 ├── AGENTS.md       # AI Agent 协作规范
-├── spec.md         # 产品规格
+├── spec.md         # Active 产品规格（MVP / v1）
 ├── docs/
-│   ├── design.md   # 技术设计（MVP 实现决策）
-│   └── roadmap.md  # 后续扩展候选（非当前承诺）
+│   ├── design.md                    # Active 技术设计（MVP / v1）
+│   ├── spec-phase2.md               # Phase 2 已批准目标产品契约
+│   ├── design-phase2.md             # Phase 2 已批准目标技术契约
+│   ├── ui-design-phase2.md          # Phase 2 UI 目标契约与 gates
+│   ├── implementation-plan-v2.md    # 第二轮 Active 实施计划
+│   ├── phase2-evidence-matrix.md    # 论文/竞品/源码/实验证据
+│   ├── desktop0-webtop-experiment-2026-07-28.md
+│   │                                  # Desktop-0 固定镜像准入实验
+│   ├── archive/
+│   │   └── implementation-plan-mvp-v1.md
+│   └── roadmap.md                   # 尚未进入 Phase 2 契约的候选
 └── 调研报告/       # 前期技术调研与交叉审计
 ```
 
@@ -87,4 +100,4 @@ Completions 兼容根地址（分别为 `https://openrouter.ai/api/v1` 与
 
 ## 后续方向
 
-后续工作将围绕最小 Agent 闭环、沙箱与隔离执行、LLM 与工具接入、任务调度和可扩展性逐步推进。具体范围以 `spec.md` 为准。
+第二轮开发按 `docs/implementation-plan-v2.md` 的 M6 Trace、M7 Provider/Model Profile、M8 Verifier、M9 Git Workspace Source 与 UI-0/UI-1 推进；可靠性与调度仍在 roadmap，Browser/Desktop 仍等待独立安全 gate。当前可运行行为仍以 `spec.md` / `docs/design.md` 为准；Phase 2 能力只有在实现并通过对应 gate 后才能在本 README 标记 available。

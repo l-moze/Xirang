@@ -180,7 +180,7 @@ SELKIES_FRAMERATE=30
 
 ## 5. 工程裁定与下一步
 
-> **后续演进（非本实验当日结论，供追溯）**：本节第 2、3 条为 2026-07-28 当日的下一步判断，之后已被后续实验取代——生产主线已收敛为 `interactive-browser`（Chrome + CDP，无桌面），`interactive-desktop`（KasmVNC + openbox，8/8 安全不变量通过）为兼容 profile；显示传输的 "noVNC vs Selkies 比较" 已不再进行。当前权威见 `docs/spec-phase2.md` §7.2 与 `docs/design-phase2.md` P-SANDBOX-3。以下原文保留为当日记录。
+> **后续演进（非本实验当日结论，供追溯）**：本节第 2、3 条为 2026-07-28 当日的下一步判断。后续产品方向已收敛为 `interactive-browser`（Chrome + CDP，无桌面）主线与 `interactive-desktop`（KasmVNC + openbox）候选兼容 profile；但最终文档审计发现仓库中没有后者所谓“8/8 已通过”的可复现实验材料，因此该结论已撤回为待验证。当前权威见 `docs/spec-phase2.md` §7.2、`docs/design-phase2.md` P-SANDBOX-3 与证据矩阵。以下原文保留为 Webtop 当日记录。
 
 1. Webtop `ubuntu-xfce` 继续作为 Desktop-0 **功能、交互和性能对照基线**，不进入生产镜像直接依赖。
 2. 生产主线改为 Xirang 自维护最小 Desktop 镜像；从 Webtop 提取可验证的 Selkies/分辨率/配置经验，而不是继承完整 s6/DinD/sudo/XFCE 制品。
