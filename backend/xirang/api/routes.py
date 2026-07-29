@@ -20,6 +20,11 @@ from xirang.config import XirangConfig
 from xirang.contracts.events import Event
 from xirang.contracts.exceptions import WorkspaceError
 from xirang.contracts.ports import TaskSnapshot
+from xirang.contracts.workspace_source import (
+    GitWorkspaceSource,
+    WorkspaceSourceError,
+    parse_workspace_source,
+)
 from xirang.events.broker import EventBroker, SubscriptionClosed
 from xirang.scheduler.scheduler import BoundedTaskScheduler, QueueFull, UnknownTask
 from xirang.store.memory_store import MemoryTaskStore
@@ -102,6 +107,7 @@ def build_router(
     async def create_task(
         task: str = Form(...),
         workspace_zip: UploadFile | None = _WORKSPACE_FILE,
+        workspace_source: str | None = Form(None),
         idempotency_key: str | None = _IDEMPOTENCY_HEADER,
     ) -> dict[str, Any]:
         if not task.strip():
@@ -110,6 +116,9 @@ def build_router(
             raise ApiError(
                 "invalid_request", f"task 文本超过 {config.task_text_max_chars} 字符上限"
             )
+        # P-TASK-1：Git 来源与 ZIP 上传互斥；格式非法在入队前 400，
+        # 部署无合格出口时失败关闭为 503，不静默降级为宿主 clone 或空工作区。
+        _resolve_git_source(config, workspace_zip, workspace_source)
 
         async def submit_once() -> dict[str, Any]:
             if idempotency_key:
@@ -217,6 +226,39 @@ def build_router(
         return {"status": "ok"}
 
     return router
+
+
+def _resolve_git_source(
+    config: XirangConfig,
+    workspace_zip: UploadFile | None,
+    workspace_source: str | None,
+) -> GitWorkspaceSource | None:
+    """P-TASK-1 入队前校验：互斥、格式、allowlist 与出口能力失败关闭。"""
+    if workspace_source is None:
+        return None
+    if workspace_zip is not None:
+        raise ApiError("invalid_request", "workspace ZIP 上传与 workspace_source 互斥，只能二选一")
+    try:
+        source = parse_workspace_source(workspace_source)
+    except WorkspaceSourceError as exc:
+        raise ApiError("invalid_request", f"workspace_source 校验失败: {exc}") from exc
+    if not config.git_source_allowed_hosts:
+        raise ApiError(
+            "workspace_source_unavailable",
+            "当前部署未配置通过 M9-0 验收的 Git 受控出口，公开 Git 工作区来源不可用；"
+            "可改用空工作区或 ZIP 上传",
+        )
+    if source.host not in config.git_source_allowed_hosts:
+        raise ApiError(
+            "invalid_request",
+            f"主机 {source.host} 不在部署 Git 来源 allowlist 内",
+        )
+    # allowlist 已配置但 fetch 沙箱/受控代理属 M9-1，本版本仍无合格出口。
+    raise ApiError(
+        "workspace_source_unavailable",
+        "当前部署未配置通过 M9-0 验收的 Git 受控出口，公开 Git 工作区来源不可用；"
+        "可改用空工作区或 ZIP 上传",
+    )
 
 
 async def _spool_upload(upload: UploadFile, config: XirangConfig) -> Path:

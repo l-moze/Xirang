@@ -114,6 +114,78 @@ class TestValidation:
             assert response.json()["error"]["code"] == "invalid_state"
 
 
+class TestWorkspaceSourceApi:
+    """P-TASK-1：workspace_source 入队前校验与失败关闭。"""
+
+    async def test_git_source_unavailable_503(self, harness: ApiHarness) -> None:
+        async with running_client(harness) as client:
+            response = await client.post(
+                "/tasks",
+                data={
+                    "task": "clone and fix",
+                    "workspace_source": '{"type":"git","url":"https://github.com/octo/repo"}',
+                },
+            )
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "workspace_source_unavailable"
+
+    async def test_git_source_and_zip_mutually_exclusive(
+        self, harness: ApiHarness, tmp_path: Path
+    ) -> None:
+        archive = build_zip(tmp_path / "ws.zip", [ZipEntry("a.txt", b"a")])
+        async with running_client(harness) as client:
+            response = await client.post(
+                "/tasks",
+                data={
+                    "task": "t",
+                    "workspace_source": '{"type":"git","url":"https://github.com/octo/repo"}',
+                },
+                files={"workspace": ("ws.zip", archive.read_bytes(), "application/zip")},
+            )
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == "invalid_request"
+
+    async def test_git_source_invalid_url_400(self, harness: ApiHarness) -> None:
+        async with running_client(harness) as client:
+            response = await client.post(
+                "/tasks",
+                data={
+                    "task": "t",
+                    "workspace_source": '{"type":"git","url":"ssh://git@github.com/octo/repo"}',
+                },
+            )
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == "invalid_request"
+            assert harness.sandbox.created == []  # 入队前拒绝，未创建沙箱
+
+    async def test_git_source_host_not_in_allowlist_400(self, tmp_path: Path) -> None:
+        harness = ApiHarness(tmp_path, git_source_allowed_hosts=("github.com",))
+        async with running_client(harness) as client:
+            response = await client.post(
+                "/tasks",
+                data={
+                    "task": "t",
+                    "workspace_source": '{"type":"git","url":"https://gitlab.com/octo/repo"}',
+                },
+            )
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == "invalid_request"
+
+    async def test_git_source_allowlisted_but_no_egress_503(self, tmp_path: Path) -> None:
+        # allowlist 已配置但 fetch 沙箱/受控代理属 M9-1：仍失败关闭为 503。
+        harness = ApiHarness(tmp_path, git_source_allowed_hosts=("github.com",))
+        async with running_client(harness) as client:
+            response = await client.post(
+                "/tasks",
+                data={
+                    "task": "t",
+                    "workspace_source": '{"type":"git","url":"https://github.com/octo/repo","ref":"main","depth":5}',
+                },
+            )
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "workspace_source_unavailable"
+
+
 class TestBackpressureAndCancel:
     async def test_queue_full_429(self, harness: ApiHarness) -> None:
         harness.sandbox.program(BlockUntilStop())

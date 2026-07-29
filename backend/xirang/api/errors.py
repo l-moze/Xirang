@@ -13,6 +13,8 @@ API_ERROR_HTTP_STATUS: dict[str, int] = {
     "invalid_state": 409,
     "queue_full": 429,
     "internal_error": 500,
+    # P-TASK-1A：部署未配置合格 Git 受控出口时的失败关闭响应。
+    "workspace_source_unavailable": 503,
 }
 
 

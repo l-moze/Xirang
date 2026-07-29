@@ -46,6 +46,10 @@ class XirangConfig:
     workspace_single_file_max_bytes: int = 20 * MIB
     workspace_transfer_timeout_seconds: int = 120
     artifact_retention_seconds: int = 24 * 3600
+    # P-TASK-1A Git 来源：部署级精确主机 allowlist。空 = 未配置合格出口，
+    # 带 workspace_source=git 的请求一律 503 workspace_source_unavailable。
+    # 真实 clone 需 M9-0 出口 gate 与 fetch 沙箱，本版本不实现。
+    git_source_allowed_hosts: tuple[str, ...] = ()
 
     # D8 容器
     sandbox_image: str = "xirang-sandbox:dev"
