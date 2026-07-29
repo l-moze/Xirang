@@ -19,7 +19,7 @@ from tests.fixtures.fake_runtime import FakeWorkspaceStore
 from tests.fixtures.fake_sandbox import BlockUntilStop, FakeSandboxBackend, ok_observation
 from tests.unit.harness import Harness, make_harness
 from xirang.agent.loop import AgentRunResult, CleanupPending
-from xirang.contracts.events import EventType, ToolObservationPayload
+from xirang.contracts.events import AgentActionPayload, EventType, ToolObservationPayload
 from xirang.contracts.exceptions import (
     LLMError,
     ProviderProtocolError,
@@ -48,13 +48,16 @@ class TestHappyPath:
         assert result.final_message == "all done"
         assert result.artifact_available is True
         assert harness.workspace.exported == [(harness.task_id, harness.sandbox_id)]
-        assert harness.sandbox.exec_log == [(harness.sandbox_id, "c1", "echo hi")]
+        # 执行使用平台 ID（tc_1），不使用供应商原始 ID。
+        assert harness.sandbox.exec_log == [(harness.sandbox_id, "tc_1", "echo hi")]
         assert harness.sandbox.stopped  # 终态公开前环境已停止
 
     async def test_event_trace_and_pairing(self) -> None:
         harness = make_harness([bash_response("echo hi", call_id="c1"), finish_response("done")])
         await harness.run()
         types = [e.type for e in harness.sink.events]
+        # finish 现在产生 finish_accepted Observation：事件类型集合不变，
+        # 但 finish 不再是无 Observation 的例外。
         assert types == [
             EventType.TASK_STARTED,
             EventType.BUDGET_UPDATED,
@@ -62,13 +65,24 @@ class TestHappyPath:
             EventType.TOOL_OBSERVATION,
             EventType.BUDGET_UPDATED,
             EventType.AGENT_ACTION,
+            EventType.TOOL_OBSERVATION,
             EventType.TASK_TERMINAL,
         ]
         ids = [e.event_id for e in harness.sink.events]
         assert ids == sorted(ids) and len(set(ids)) == len(ids)
-        # 每个已接受 bash 恰好一个同 ID Observation；finish 不产生 Observation。
+        # 每个非空平台 tool_call_id 恰好一个同 ID Observation（bash + finish）；
+        # 按平台 ID 显式配对，不依赖相邻 event_id。
         obs = observation_events(harness)
-        assert [o.tool_call_id for o in obs] == ["c1"]
+        assert [o.tool_call_id for o in obs] == ["tc_1", "tc_2"]
+        actions = [
+            e.payload
+            for e in harness.sink.events
+            if e.type is EventType.AGENT_ACTION and isinstance(e.payload, AgentActionPayload)
+        ]
+        assert [a.tool_call_id for a in actions] == ["tc_1", "tc_2"]
+        assert [a.provider_tool_call_id for a in actions] == ["c1", "call_finish"]
+        # 每个 Action 平台 ID 恰有一个同 ID Observation：配对率 100%。
+        assert {o.tool_call_id for o in obs} == {a.tool_call_id for a in actions}
         # 事件同时写入 TaskStore 的事件日志。
         assert [e.event_id for e in harness.store.events] == ids
 
@@ -106,8 +120,10 @@ class TestInvalidResponses:
         result = await harness.run()
         assert result.status is TaskStatus.SUCCEEDED
         obs = observation_events(harness)
-        assert [o.tool_call_id for o in obs] == ["bad1"]
+        # 错误 Observation 以平台 ID 配对；随后 finish 产生 finish_accepted Observation。
+        assert [o.tool_call_id for o in obs] == ["tc_1", "tc_2"]
         assert obs[0].status is ObservationStatus.ERROR
+        assert obs[1].status is ObservationStatus.OK  # finish_accepted
         assert harness.sandbox.exec_log == []  # 未经校验不进入沙箱
 
     async def test_unknown_tool_not_executed(self) -> None:
@@ -120,7 +136,10 @@ class TestInvalidResponses:
         result = await harness.run()
         assert result.status is TaskStatus.SUCCEEDED
         assert harness.sandbox.exec_log == []
-        assert observation_events(harness)[0].status is ObservationStatus.ERROR
+        obs = observation_events(harness)
+        # 未知工具的错误 Observation + finish 的 finish_accepted Observation。
+        assert obs[0].status is ObservationStatus.ERROR
+        assert [o.tool_call_id for o in obs] == ["tc_1", "tc_2"]
 
     async def test_multiple_tool_calls_none_executed_all_answered(self) -> None:
         harness = make_harness(
@@ -137,7 +156,9 @@ class TestInvalidResponses:
         result = await harness.run()
         assert result.status is TaskStatus.SUCCEEDED
         assert harness.sandbox.exec_log == []
-        assert [o.tool_call_id for o in observation_events(harness)] == ["m1", "m2"]
+        # 两个非法候选各获平台 ID 与错误 Observation；供应商 ID（m1/m2）合法互异，
+        # 原样保留供协议回填。第三个 Observation 是 finish 的 finish_accepted。
+        assert [o.tool_call_id for o in observation_events(harness)] == ["tc_1", "tc_2", "tc_3"]
 
     async def test_no_tool_call_appends_corrective_message(self) -> None:
         harness = make_harness([text_response("thinking..."), finish_response("ok")])
@@ -147,7 +168,156 @@ class TestInvalidResponses:
         assert any(
             m.get("role") == "user" and "no tool call" in str(m.get("content")) for m in second_call
         )
-        assert observation_events(harness) == []
+        # �accepted 无 tool call 的纠偏事件不生成 Observation；唯一 Observation 来自
+        # finish 的 finish_accepted。
+        obs = observation_events(harness)
+        assert [o.content for o in obs] == ["finish_accepted"]
+
+
+def _raw_tool_call(name: str, arguments: str, call_id: object | None) -> dict[str, object]:
+    call: dict[str, object] = {
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+    if call_id is not None:
+        call["id"] = call_id
+    return call
+
+
+def action_events(harness: Harness) -> list[AgentActionPayload]:
+    return [
+        e.payload
+        for e in harness.sink.events
+        if e.type is EventType.AGENT_ACTION and isinstance(e.payload, AgentActionPayload)
+    ]
+
+
+class TestGate0Trace:
+    """M6 P-GATE0-1：平台/供应商双 ID、finish_accepted、供应商协议错误收口。"""
+
+    async def test_finish_produces_finish_accepted_observation(self) -> None:
+        harness = make_harness([finish_response("done", call_id="fin")])
+        await harness.run()
+        obs = observation_events(harness)
+        # 未配置 verifier 时 finish 生成同 ID 的 finish_accepted Observation。
+        assert len(obs) == 1
+        assert obs[0].status is ObservationStatus.OK
+        actions = action_events(harness)
+        assert [a.tool for a in actions] == ["finish"]
+        # 该 finish Observation 的平台 ID 与 finish Action 的平台 ID 相同。
+        assert obs[0].tool_call_id == actions[0].tool_call_id
+        assert actions[0].provider_tool_call_id == "fin"
+
+    async def test_no_tool_call_has_null_ids_and_no_observation(self) -> None:
+        harness = make_harness([text_response("thinking..."), finish_response("ok")])
+        await harness.run()
+        actions = action_events(harness)
+        none_action = next(a for a in actions if a.tool == "none")
+        # 无工具调用的纠偏事件两个 ID 均为 null，不生成伪 Observation。
+        assert none_action.tool_call_id is None
+        assert none_action.provider_tool_call_id is None
+
+    async def test_pairing_rate_100_percent_by_platform_id(self) -> None:
+        harness = make_harness(
+            [
+                bash_response("echo a", call_id="p1"),
+                bash_response("echo b", call_id="p2"),
+                finish_response("done", call_id="pf"),
+            ]
+        )
+        await harness.run()
+        actions = [a for a in action_events(harness) if a.tool_call_id is not None]
+        obs = observation_events(harness)
+        action_ids = [a.tool_call_id for a in actions]
+        obs_ids = [o.tool_call_id for o in obs]
+        # 每个非空平台 ID 恰有一个同 ID Observation：无重复、无缺失。
+        assert len(action_ids) == len(set(action_ids))
+        assert sorted(action_ids) == sorted(obs_ids)
+        # 平台 ID 任务内唯一且顺序生成。
+        assert action_ids == ["tc_1", "tc_2", "tc_3"]
+
+    async def test_missing_provider_id_closes_provider_protocol_error(self) -> None:
+        harness = make_harness(
+            [llm_response([_raw_tool_call("bash", json.dumps({"command": "ls"}), None)])]
+        )
+        result = await harness.run()
+        assert result.status is TaskStatus.FAILED
+        assert result.termination_reason is TerminationReason.PROVIDER_PROTOCOL_ERROR
+        # 记录 Action 与错误 Observation，但不执行工具、不伪造供应商 ID。
+        assert harness.sandbox.exec_log == []
+        actions = action_events(harness)
+        assert actions and actions[0].tool_call_id == "tc_1"
+        assert actions[0].provider_tool_call_id is None
+        obs = observation_events(harness)
+        assert [o.tool_call_id for o in obs] == ["tc_1"]
+        assert obs[0].status is ObservationStatus.ERROR
+        # 收口后不再调用 LLM。
+        assert harness.llm.call_count == 1
+
+    async def test_empty_provider_id_closes_provider_protocol_error(self) -> None:
+        harness = make_harness(
+            [llm_response([_raw_tool_call("bash", json.dumps({"command": "ls"}), "")])]
+        )
+        result = await harness.run()
+        assert result.termination_reason is TerminationReason.PROVIDER_PROTOCOL_ERROR
+        assert harness.sandbox.exec_log == []
+
+    async def test_malformed_provider_id_closes_provider_protocol_error(self) -> None:
+        harness = make_harness(
+            [llm_response([_raw_tool_call("bash", json.dumps({"command": "ls"}), 123)])]
+        )
+        result = await harness.run()
+        assert result.termination_reason is TerminationReason.PROVIDER_PROTOCOL_ERROR
+        actions = action_events(harness)
+        assert actions[0].provider_tool_call_id is None
+
+    async def test_same_response_duplicate_provider_id_closes_error(self) -> None:
+        harness = make_harness(
+            [
+                llm_response(
+                    [
+                        _raw_tool_call("bash", json.dumps({"command": "ls"}), "dup"),
+                        _raw_tool_call("bash", json.dumps({"command": "pwd"}), "dup"),
+                    ]
+                )
+            ]
+        )
+        result = await harness.run()
+        assert result.termination_reason is TerminationReason.PROVIDER_PROTOCOL_ERROR
+        assert harness.sandbox.exec_log == []
+        # 每个候选仍获得唯一平台 ID 与同 ID 错误 Observation。
+        obs = observation_events(harness)
+        assert {o.tool_call_id for o in obs} == {"tc_1", "tc_2"}
+        assert all(o.status is ObservationStatus.ERROR for o in obs)
+
+    async def test_cross_turn_duplicate_provider_id_allowed(self) -> None:
+        # 跨轮重复的供应商 ID 允许原样保留，平台 ID 仍消歧。
+        harness = make_harness(
+            [
+                bash_response("echo a", call_id="dup"),
+                bash_response("echo b", call_id="dup"),
+                finish_response("done"),
+            ]
+        )
+        result = await harness.run()
+        assert result.status is TaskStatus.SUCCEEDED
+        actions = [a for a in action_events(harness) if a.tool == "bash"]
+        assert [a.provider_tool_call_id for a in actions] == ["dup", "dup"]
+        assert [a.tool_call_id for a in actions] == ["tc_1", "tc_2"]
+
+    async def test_run_metadata_on_snapshot(self) -> None:
+        harness = make_harness([finish_response("done")])
+        await harness.run()
+        snapshot = await harness.store.get(harness.task_id)
+        assert snapshot is not None and snapshot.run_metadata is not None
+        meta = snapshot.run_metadata
+        # 版本化轨迹字段齐全，且不含 base URL / Header / 凭据。
+        assert meta.harness_version
+        assert meta.system_prompt_version
+        assert meta.tool_schema_version
+        # provider_profile_id / model 在 M6 未接入 M7 时为 None，占位可空。
+        assert not hasattr(meta, "base_url")
+        assert not hasattr(meta, "api_key")
 
 
 class TestErrors:
@@ -236,7 +406,8 @@ class TestCancellation:
         assert result.status is TaskStatus.CANCELLED
         assert result.termination_reason is TerminationReason.CANCELLED_BY_USER
         obs = observation_events(harness)
-        assert [o.tool_call_id for o in obs] == ["c1"]
+        # cancelled Observation 以平台 ID 配对，不使用供应商原始 ID。
+        assert [o.tool_call_id for o in obs] == ["tc_1"]
         assert obs[0].status is ObservationStatus.CANCELLED
         assert harness.llm.call_count == 1  # 取消后不再执行新行动
         assert EventType.TASK_CANCELLING in [e.type for e in harness.sink.events]
@@ -324,7 +495,7 @@ class TestStopFailure:
         assert isinstance(result, AgentRunResult)
         assert result.status is TaskStatus.CANCELLED
         obs = observation_events(harness)
-        assert [o.tool_call_id for o in obs] == ["c1"]
+        assert [o.tool_call_id for o in obs] == ["tc_1"]
         assert obs[0].status is ObservationStatus.CANCELLED
         assert sandbox.removed  # 环境经强制销毁确认停止
 

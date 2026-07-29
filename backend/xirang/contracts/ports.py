@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from xirang.contracts.events import Event, Observation, Usage
+from xirang.contracts.events import Event, Observation, RunMetadata, Usage
 from xirang.contracts.status import TaskStatus, TerminationReason
 
 
@@ -41,6 +41,8 @@ class TaskSnapshot:
     last_event_id: int | None
     # 执行活动已结束但环境停止尚未确认（D2/D4）；此时 status 仍为 running。
     termination_pending: bool = False
+    # 版本化轨迹元数据（Phase 2 P-GATE0-1）；旧 snapshot 缺失时为 None。
+    run_metadata: RunMetadata | None = None
 
 
 @runtime_checkable

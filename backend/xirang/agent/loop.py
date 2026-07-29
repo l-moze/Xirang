@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 
 from xirang.agent.budget import BudgetTracker, DeadLoopDetector, action_fingerprint
 from xirang.agent.context import ContextBuilder, Transaction
-from xirang.agent.prompt import SYSTEM_PROMPT
+from xirang.agent.prompt import SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION
 from xirang.agent.state import TaskState
 from xirang.config import XirangConfig
 from xirang.contracts.events import (
@@ -25,6 +25,7 @@ from xirang.contracts.events import (
     EventPayload,
     EventType,
     Observation,
+    RunMetadata,
     TaskCancellingPayload,
     TaskStartedPayload,
     TaskTerminalPayload,
@@ -46,15 +47,22 @@ from xirang.tools.dispatcher import (
     FinishAction,
     InvalidResponse,
     NoToolCall,
+    ProviderProtocolViolation,
     ToolDispatcher,
 )
-from xirang.tools.schemas import TOOL_SCHEMAS
+from xirang.tools.schemas import TOOL_SCHEMA_VERSION, TOOL_SCHEMAS
+
+# harness 版本随 Agent 循环行为契约变化递增；进入版本化轨迹（P-GATE0-3）。
+HARNESS_VERSION = "1.0.0"
 
 _CORRECTIVE_MESSAGE = (
     "Your last response contained no tool call. Plain text never completes "
     "the task. Respond with exactly one tool call: `bash` to act, or "
     "`finish` to submit the final result."
 )
+
+# finish 未配置 verifier 时的接受 Observation 内容（P-GATE0-1）。
+_FINISH_ACCEPTED_CONTENT = "finish_accepted"
 
 
 def _default_now() -> str:
@@ -131,6 +139,14 @@ class AgentRunner:
         self._started_at: str | None = None
         self._pending: CleanupPending | None = None
         self._precancelled = False
+        # 版本化轨迹元数据（P-GATE0-1/3）：只含版本标识，不含 base URL 或凭据。
+        self._run_metadata = RunMetadata(
+            harness_version=HARNESS_VERSION,
+            system_prompt_version=SYSTEM_PROMPT_VERSION,
+            tool_schema_version=TOOL_SCHEMA_VERSION,
+            provider_profile_id=None,
+            model=config.llm_model or None,
+        )
 
     async def cancel(self) -> bool:
         """请求取消；接受时记录取消事件并请求停止沙箱执行。
@@ -221,7 +237,8 @@ class AgentRunner:
             parsed = self._dispatcher.parse(assistant_message)
 
             if isinstance(parsed, NoToolCall):
-                await self._emit_action("none", parsed.content)
+                # 无 tool call 的纠偏事件：两个 ID 均为 null，不生成 Observation。
+                await self._emit_action("none", parsed.content, None, None)
                 transactions.append(
                     Transaction(
                         messages=[
@@ -232,11 +249,45 @@ class AgentRunner:
                 )
                 continue
 
+            if isinstance(parsed, ProviderProtocolViolation):
+                # 供应商 ID 缺失/空/畸形/同响应重复：记录 Action 与错误 Observation
+                # 后按 provider_protocol_error 收口，不执行工具、不伪造回填 ID、
+                # 不再调用 LLM（P-GATE0-1）。
+                for call in parsed.calls:
+                    await self._emit_action(
+                        call.tool,
+                        call.raw_arguments,
+                        call.tool_call_id,
+                        call.provider_tool_call_id,
+                    )
+                    await self._emit_observation(
+                        Observation(
+                            tool_call_id=call.tool_call_id,
+                            status=ObservationStatus.ERROR,
+                            exit_code=None,
+                            stdout="",
+                            stderr=call.error,
+                            truncated=False,
+                            duration_ms=0,
+                        )
+                    )
+                return await self._terminal(
+                    TaskStatus.FAILED,
+                    TerminationReason.PROVIDER_PROTOCOL_ERROR,
+                    None,
+                    parsed.error,
+                )
+
             if isinstance(parsed, InvalidResponse):
                 transaction = Transaction(messages=[assistant_message])
                 fingerprint_parts: list[str] = []
                 for call in parsed.calls:
-                    await self._emit_action(call.tool, call.raw_arguments)
+                    await self._emit_action(
+                        call.tool,
+                        call.raw_arguments,
+                        call.tool_call_id,
+                        call.provider_tool_call_id,
+                    )
                     observation = Observation(
                         tool_call_id=call.tool_call_id,
                         status=ObservationStatus.ERROR,
@@ -247,10 +298,11 @@ class AgentRunner:
                         duration_ms=0,
                     )
                     await self._emit_observation(observation)
+                    # tool result 按供应商协议用供应商原始 ID 与 assistant 消息配对。
                     transaction.messages.append(
                         {
                             "role": "tool",
-                            "tool_call_id": call.tool_call_id,
+                            "tool_call_id": call.provider_tool_call_id,
                             "content": self._context.project_observation(observation),
                         }
                     )
@@ -265,10 +317,29 @@ class AgentRunner:
                 continue
 
             if isinstance(parsed, FinishAction):
-                await self._emit_action("finish", parsed.raw_arguments)
+                await self._emit_action(
+                    "finish",
+                    parsed.raw_arguments,
+                    parsed.tool_call_id,
+                    parsed.provider_tool_call_id,
+                )
                 if not await state.begin_finalize():
                     # 与取消的竞争中失败：取消先到者获胜。
                     return await self._terminal_cancelled()
+                # 未配置 verifier 时 finish 也产生同 ID 的接受 Observation：
+                # finish 不再是无 Observation 的例外（P-GATE0-1）。
+                await self._emit_observation(
+                    Observation(
+                        tool_call_id=parsed.tool_call_id,
+                        status=ObservationStatus.OK,
+                        exit_code=None,
+                        stdout="",
+                        stderr="",
+                        truncated=False,
+                        duration_ms=0,
+                    ),
+                    content=_FINISH_ACCEPTED_CONTENT,
+                )
                 return await self._finalize_success(parsed.result)
 
             # 有效 bash 行动
@@ -276,7 +347,9 @@ class AgentRunner:
             blocked = budget.check_before_tool_call()
             if blocked is not None:
                 return await self._terminal(TaskStatus.LIMIT_EXCEEDED, blocked, None, None)
-            await self._emit_action("bash", action.raw_arguments)
+            await self._emit_action(
+                "bash", action.raw_arguments, action.tool_call_id, action.provider_tool_call_id
+            )
             observation = await self._exec_with_cancel(action)
             await self._emit_observation(observation)
             if observation.status is ObservationStatus.CANCELLED:
@@ -286,8 +359,9 @@ class AgentRunner:
                     messages=[
                         assistant_message,
                         {
+                            # tool result 用供应商原始 ID 与 assistant 消息配对。
                             "role": "tool",
-                            "tool_call_id": action.tool_call_id,
+                            "tool_call_id": action.provider_tool_call_id,
                             "content": self._context.project_observation(observation),
                         },
                     ]
@@ -619,7 +693,13 @@ class AgentRunner:
         with contextlib.suppress(Exception):
             await self._events.emit(event)
 
-    async def _emit_action(self, tool: str, arguments: str) -> None:
+    async def _emit_action(
+        self,
+        tool: str,
+        arguments: str,
+        tool_call_id: str | None = None,
+        provider_tool_call_id: str | None = None,
+    ) -> None:
         limit = self._config.observation_projection_max_chars
         await self._emit(
             EventType.AGENT_ACTION,
@@ -627,11 +707,17 @@ class AgentRunner:
                 iteration=self._budget.iterations,
                 tool=tool,
                 arguments=arguments[:limit],
+                tool_call_id=tool_call_id,
+                provider_tool_call_id=provider_tool_call_id,
             ),
         )
 
-    async def _emit_observation(self, observation: Observation) -> None:
-        content = self._context.project_observation(observation)
+    async def _emit_observation(
+        self, observation: Observation, *, content: str | None = None
+    ) -> None:
+        # finish_accepted 等平台生成的 Observation 直接给定 content；bash/错误
+        # Observation 走投影截断。
+        content = content if content is not None else self._context.project_observation(observation)
         await self._emit(
             EventType.TOOL_OBSERVATION,
             ToolObservationPayload(
@@ -681,5 +767,6 @@ class AgentRunner:
                 artifact_available=artifact_available,
                 last_event_id=self._last_event_id,
                 termination_pending=termination_pending,
+                run_metadata=self._run_metadata,
             )
         )

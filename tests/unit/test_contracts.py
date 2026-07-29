@@ -112,7 +112,13 @@ class TestEvents:
         expected = {
             contracts.TaskCreatedPayload: {"task", "has_workspace"},
             contracts.TaskStartedPayload: set(),
-            contracts.AgentActionPayload: {"iteration", "tool", "arguments"},
+            contracts.AgentActionPayload: {
+                "iteration",
+                "tool",
+                "arguments",
+                "tool_call_id",
+                "provider_tool_call_id",
+            },
             contracts.ToolObservationPayload: {
                 "tool_call_id",
                 "status",
@@ -137,6 +143,49 @@ class TestEvents:
         }
         for cls, fields in expected.items():
             assert {f.name for f in dataclasses.fields(cls)} == fields, cls
+
+
+class TestGate0Trace:
+    """P-GATE0-1/§4：调用身份增量字段与版本化 trace，保持旧 payload 可读。"""
+
+    def test_action_call_ids_default_null_for_old_payload(self) -> None:
+        # 旧 fixture 不带调用 ID：以位置参数构造仍可读，两个 ID 均为 None。
+        payload = contracts.AgentActionPayload(iteration=1, tool="bash", arguments="{}")
+        assert payload.tool_call_id is None
+        assert payload.provider_tool_call_id is None
+
+    def test_action_carries_platform_and_provider_ids(self) -> None:
+        payload = contracts.AgentActionPayload(
+            iteration=1,
+            tool="bash",
+            arguments="{}",
+            tool_call_id="tc_1",
+            provider_tool_call_id="prov-abc",
+        )
+        assert payload.tool_call_id == "tc_1"
+        assert payload.provider_tool_call_id == "prov-abc"
+
+    def test_run_metadata_fields(self) -> None:
+        names = {f.name for f in dataclasses.fields(contracts.RunMetadata)}
+        assert names == {
+            "harness_version",
+            "system_prompt_version",
+            "tool_schema_version",
+            "provider_profile_id",
+            "model",
+        }
+
+    def test_snapshot_run_metadata_defaults_none_for_old_snapshot(self) -> None:
+        # 旧 snapshot 缺少 run_metadata：字段可选、默认 None，保持向后兼容读取。
+        fields = {f.name: f for f in dataclasses.fields(contracts.TaskSnapshot)}
+        assert "run_metadata" in fields
+        assert fields["run_metadata"].default is None
+
+    def test_run_metadata_excludes_credentials(self) -> None:
+        # run_metadata 不得携带 base URL、Header 或凭据（§4.1）。
+        names = {f.name for f in dataclasses.fields(contracts.RunMetadata)}
+        forbidden = {"base_url", "api_key", "url", "authorization", "header", "headers", "key"}
+        assert names.isdisjoint(forbidden)
 
 
 class TestExceptions:

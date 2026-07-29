@@ -7,6 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
+# 工具 schema 版本（Phase 2 P-GATE0-3）：bash/finish schema 结构或约束变化时递增，
+# 进入版本化轨迹元数据使跨版本 A/B 可复现。
+TOOL_SCHEMA_VERSION = "1.0.0"
+
 BASH_COMMAND_MAX_CHARS = 16_000
 FINISH_RESULT_MAX_CHARS = 8_000
 

@@ -1,0 +1,83 @@
+{
+  "schema_version": "v1",
+  "task_id": "trace-invalid",
+  "run_metadata": {
+    "harness_version": "1.0.0",
+    "system_prompt_version": "1.1.0",
+    "tool_schema_version": "1.0.0",
+    "provider_profile_id": null,
+    "model": "fixture-model"
+  },
+  "events": [
+    {
+      "event_id": 1,
+      "type": "task.started",
+      "payload": {}
+    },
+    {
+      "event_id": 2,
+      "type": "budget.updated",
+      "payload": {"iterations": 1, "prompt_tokens": 10, "completion_tokens": 5, "elapsed_ms": 12}
+    },
+    {
+      "event_id": 3,
+      "type": "agent.action",
+      "payload": {
+        "iteration": 1,
+        "tool": "deploy",
+        "arguments": "{}",
+        "tool_call_id": "tc_1",
+        "provider_tool_call_id": "call_bad"
+      }
+    },
+    {
+      "event_id": 4,
+      "type": "tool.observation",
+      "payload": {
+        "tool_call_id": "tc_1",
+        "status": "error",
+        "exit_code": null,
+        "truncated": false,
+        "content": "status: error\nexit_code: None\nstdout:\nstderr:\nunknown tool `deploy`; only `bash` and `finish` exist"
+      }
+    },
+    {
+      "event_id": 5,
+      "type": "budget.updated",
+      "payload": {"iterations": 2, "prompt_tokens": 22, "completion_tokens": 9, "elapsed_ms": 25}
+    },
+    {
+      "event_id": 6,
+      "type": "agent.action",
+      "payload": {
+        "iteration": 2,
+        "tool": "finish",
+        "arguments": "{\"result\": \"recovered\"}",
+        "tool_call_id": "tc_2",
+        "provider_tool_call_id": "call_fin"
+      }
+    },
+    {
+      "event_id": 7,
+      "type": "tool.observation",
+      "payload": {
+        "tool_call_id": "tc_2",
+        "status": "ok",
+        "exit_code": null,
+        "truncated": false,
+        "content": "finish_accepted"
+      }
+    },
+    {
+      "event_id": 8,
+      "type": "task.terminal",
+      "payload": {
+        "status": "succeeded",
+        "termination_reason": "agent_finish",
+        "final_message": "recovered",
+        "usage": {"iterations": 2, "prompt_tokens": 22, "completion_tokens": 9, "elapsed_ms": 25},
+        "artifact_available": true
+      }
+    }
+  ]
+}

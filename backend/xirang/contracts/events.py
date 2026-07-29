@@ -31,6 +31,22 @@ class Usage:
 
 
 @dataclass(frozen=True, slots=True)
+class RunMetadata:
+    """版本化任务轨迹元数据（Phase 2 P-GATE0-1/P-GATE0-3）。
+
+    使跨 harness / prompt / schema / provider / model 版本的 A/B 可复现。
+    只记录版本标识，不含 base URL、Header 或凭据。可选投影：旧 snapshot 缺少
+    该字段时按 `null` 读取。
+    """
+
+    harness_version: str
+    system_prompt_version: str
+    tool_schema_version: str
+    provider_profile_id: str | None
+    model: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Observation:
     """bash 命令观察结果（D6 Observation 结构）。"""
 
@@ -58,11 +74,19 @@ class TaskStartedPayload:
 
 @dataclass(frozen=True, slots=True)
 class AgentActionPayload:
-    """`agent.action` payload（D16）。"""
+    """`agent.action` payload（D16 + Phase 2 P-GATE0-1）。
+
+    `tool_call_id` 由平台生成、任务内唯一，是事件因果键；
+    `provider_tool_call_id` 原样保留供应商 ID，仅用于构造供应商要求的 tool
+    result。两者为向后兼容的可选增量字段：无 tool call 的纠偏事件均为 `null`，
+    缺少该字段的旧 payload 仍可读取。
+    """
 
     iteration: int
     tool: str
     arguments: str
+    tool_call_id: str | None = None
+    provider_tool_call_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

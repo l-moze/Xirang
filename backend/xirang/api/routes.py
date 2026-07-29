@@ -66,6 +66,11 @@ def snapshot_to_dict(snapshot: TaskSnapshot) -> dict[str, Any]:
         "artifact_available": snapshot.artifact_available,
         "termination_pending": snapshot.termination_pending,
         "last_event_id": snapshot.last_event_id,
+        # 版本化轨迹元数据（P-GATE0-1）；旧 snapshot 缺失时为 null。
+        # 只含版本标识，不含 base URL、Header 或凭据。
+        "run_metadata": (
+            dataclasses.asdict(snapshot.run_metadata) if snapshot.run_metadata is not None else None
+        ),
     }
 
 

@@ -58,8 +58,11 @@ class TestAgentDockerLoop:
         observations = [
             e.payload for e in sink.events if isinstance(e.payload, ToolObservationPayload)
         ]
-        assert [o.tool_call_id for o in observations] == ["c1", "c2"]
+        # 观察按平台 ID 配对（tc_N），不使用供应商原始 ID；finish 也产生同 ID
+        # 的 finish_accepted Observation（P-GATE0-1）。
+        assert [o.tool_call_id for o in observations] == ["tc_1", "tc_2", "tc_3"]
         assert "xirang" in observations[1].content
+        assert observations[2].content == "finish_accepted"
         # 终态公开前环境已确认停止。
         assert container_status(sandbox) == "exited"
 
@@ -79,7 +82,8 @@ class TestAgentDockerLoop:
         observations = [
             e.payload for e in sink.events if isinstance(e.payload, ToolObservationPayload)
         ]
-        assert [o.tool_call_id for o in observations] == ["c1"]
+        # 取消回填的 Observation 也用平台 ID（tc_1），不用供应商原始 ID。
+        assert [o.tool_call_id for o in observations] == ["tc_1"]
         assert observations[0].status is ObservationStatus.CANCELLED
         assert EventType.TASK_CANCELLING in [e.type for e in sink.events]
         # 取消收口后容器已确认停止（可能已被销毁）。
