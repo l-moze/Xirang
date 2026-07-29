@@ -88,6 +88,24 @@ class TestTraceFixture:
         assert Counter(action_ids) == Counter(obs_ids)
         assert all(count == 1 for count in Counter(obs_ids).values())
 
+    def test_fixture_proves_pairing_does_not_require_adjacency(self, path: Path) -> None:
+        events = _load(path)["events"]
+        if path.name != "bash.json":
+            return
+        bash_action_index = next(
+            index
+            for index, event in enumerate(events)
+            if event["type"] == EventType.AGENT_ACTION.value and event["payload"]["tool"] == "bash"
+        )
+        bash_id = events[bash_action_index]["payload"]["tool_call_id"]
+        observation_index = next(
+            index
+            for index, event in enumerate(events)
+            if event["type"] == EventType.TOOL_OBSERVATION.value
+            and event["payload"]["tool_call_id"] == bash_id
+        )
+        assert observation_index > bash_action_index + 1
+
     def test_no_credentials(self, path: Path) -> None:
         raw = path.read_text(encoding="utf-8")
         for pattern in _CREDENTIAL_PATTERNS:

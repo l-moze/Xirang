@@ -70,6 +70,11 @@ class TestProviderProtocol:
         # 空串与缺失/畸形一样属不可用供应商 ID，统一记为 None（不伪造回填 ID）。
         assert parsed.calls[0].provider_tool_call_id is None
 
+    def test_whitespace_provider_id_is_protocol_violation(self) -> None:
+        parsed = parse_calls([tool_call("bash", json.dumps({"command": "ls"}), "   ")])
+        assert isinstance(parsed, ProviderProtocolViolation)
+        assert parsed.calls[0].provider_tool_call_id is None
+
     def test_malformed_non_string_provider_id_is_protocol_violation(self) -> None:
         call = tool_call("bash", json.dumps({"command": "ls"}))
         call["id"] = 12345  # type: ignore[assignment]

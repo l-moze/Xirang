@@ -214,9 +214,9 @@ class ToolDispatcher:
 
     @staticmethod
     def _provider_id(call: Mapping[str, Any]) -> str | None:
-        """抽取供应商原始 ID；缺失、空串或非字符串返回 None（协议违规信号）。"""
+        """抽取供应商原始 ID；缺失、空白或非字符串返回 None（协议违规信号）。"""
         value = call.get("id")
-        if isinstance(value, str) and value:
+        if isinstance(value, str) and value.strip():
             return value
         return None
 

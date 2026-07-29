@@ -63,6 +63,7 @@ _CORRECTIVE_MESSAGE = (
 
 # finish 未配置 verifier 时的接受 Observation 内容（P-GATE0-1）。
 _FINISH_ACCEPTED_CONTENT = "finish_accepted"
+_FINISH_CANCELLED_CONTENT = "finish_cancelled"
 
 
 def _default_now() -> str:
@@ -325,6 +326,19 @@ class AgentRunner:
                 )
                 if not await state.begin_finalize():
                     # 与取消的竞争中失败：取消先到者获胜。
+                    # Action 已进入事件流，仍须以同平台 ID 的 Observation 闭合因果对。
+                    await self._emit_observation(
+                        Observation(
+                            tool_call_id=parsed.tool_call_id,
+                            status=ObservationStatus.CANCELLED,
+                            exit_code=None,
+                            stdout="",
+                            stderr="",
+                            truncated=False,
+                            duration_ms=0,
+                        ),
+                        content=_FINISH_CANCELLED_CONTENT,
+                    )
                     return await self._terminal_cancelled()
                 # 未配置 verifier 时 finish 也产生同 ID 的接受 Observation：
                 # finish 不再是无 Observation 的例外（P-GATE0-1）。
@@ -344,12 +358,25 @@ class AgentRunner:
 
             # 有效 bash 行动
             action: BashAction = parsed
-            blocked = budget.check_before_tool_call()
-            if blocked is not None:
-                return await self._terminal(TaskStatus.LIMIT_EXCEEDED, blocked, None, None)
             await self._emit_action(
                 "bash", action.raw_arguments, action.tool_call_id, action.provider_tool_call_id
             )
+            blocked = budget.check_before_tool_call()
+            if blocked is not None:
+                # LLM 已产生合法 bash；即使任务预算阻止执行，也要记录同 ID 的
+                # 拒绝 Observation，保持 Gate 0 Action/Observation 一对一不变量。
+                await self._emit_observation(
+                    Observation(
+                        tool_call_id=action.tool_call_id,
+                        status=ObservationStatus.ERROR,
+                        exit_code=None,
+                        stdout="",
+                        stderr=f"tool not executed: {blocked.value}",
+                        truncated=False,
+                        duration_ms=0,
+                    )
+                )
+                return await self._terminal(TaskStatus.LIMIT_EXCEEDED, blocked, None, None)
             observation = await self._exec_with_cancel(action)
             await self._emit_observation(observation)
             if observation.status is ObservationStatus.CANCELLED:

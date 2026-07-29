@@ -19,6 +19,7 @@ from tests.fixtures.fake_runtime import FakeWorkspaceStore
 from tests.fixtures.fake_sandbox import BlockUntilStop, FakeSandboxBackend, ok_observation
 from tests.unit.harness import Harness, make_harness
 from xirang.agent.loop import AgentRunResult, CleanupPending
+from xirang.agent.state import TaskState
 from xirang.contracts.events import AgentActionPayload, EventType, ToolObservationPayload
 from xirang.contracts.exceptions import (
     LLMError,
@@ -26,6 +27,7 @@ from xirang.contracts.exceptions import (
     SandboxError,
     WorkspaceError,
 )
+from xirang.contracts.ports import LLMResult
 from xirang.contracts.status import ObservationStatus, TaskStatus, TerminationReason
 
 
@@ -207,6 +209,60 @@ class TestGate0Trace:
         # 该 finish Observation 的平台 ID 与 finish Action 的平台 ID 相同。
         assert obs[0].tool_call_id == actions[0].tool_call_id
         assert actions[0].provider_tool_call_id == "fin"
+
+    async def test_finish_cancel_race_still_closes_action_observation_pair(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        entered_finalize = asyncio.Event()
+        release_finalize = asyncio.Event()
+        original_begin_finalize = TaskState.begin_finalize
+
+        async def gated_begin_finalize(state: TaskState) -> bool:
+            entered_finalize.set()
+            await release_finalize.wait()
+            return await original_begin_finalize(state)
+
+        monkeypatch.setattr(TaskState, "begin_finalize", gated_begin_finalize)
+        harness = make_harness([finish_response("done", call_id="fin")])
+        run_task = asyncio.create_task(harness.run())
+        await entered_finalize.wait()
+
+        assert await harness.runner.cancel() is True
+        release_finalize.set()
+        result = await run_task
+
+        assert result.status is TaskStatus.CANCELLED
+        actions = action_events(harness)
+        obs = observation_events(harness)
+        assert [a.tool_call_id for a in actions] == ["tc_1"]
+        assert [o.tool_call_id for o in obs] == ["tc_1"]
+        assert obs[0].status is ObservationStatus.CANCELLED
+
+    async def test_time_budget_rejects_bash_with_paired_observation(self) -> None:
+        harness = make_harness(
+            [bash_response("echo too-late", call_id="late")],
+            global_time_budget_seconds=10,
+            cleanup_reserve_seconds=1,
+        )
+        original_complete = harness.llm.complete
+
+        async def complete_and_expire(*args: object, **kwargs: object) -> LLMResult:
+            result = await original_complete(*args, **kwargs)  # type: ignore[arg-type]
+            harness.clock.advance(9)
+            return result
+
+        harness.llm.complete = complete_and_expire  # type: ignore[method-assign]
+        result = await harness.run()
+
+        assert result.status is TaskStatus.LIMIT_EXCEEDED
+        assert result.termination_reason is TerminationReason.TIME_BUDGET
+        assert harness.sandbox.exec_log == []
+        actions = action_events(harness)
+        obs = observation_events(harness)
+        assert [a.tool_call_id for a in actions] == ["tc_1"]
+        assert [o.tool_call_id for o in obs] == ["tc_1"]
+        assert obs[0].status is ObservationStatus.ERROR
+        assert "time_budget" in obs[0].content
 
     async def test_no_tool_call_has_null_ids_and_no_observation(self) -> None:
         harness = make_harness([text_response("thinking..."), finish_response("ok")])
