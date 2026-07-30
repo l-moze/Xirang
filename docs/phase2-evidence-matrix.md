@@ -1,6 +1,6 @@
 # 息壤 Phase 2 可审计证据矩阵（Auditable Evidence Matrix）
 
-> 状态：**Audited Reference（更新至 2026-07-29），证据参考资料，非规范性契约。**
+> 状态：**Audited Reference（更新至 2026-07-30），证据参考资料，非规范性契约。**
 >
 > 本文件把 Phase 2 规划涉及的实质性主张按证据等级分类，供团队判断“哪些可以安全地据以设计”。它不替代 MVP 已实现基线，也不替代 Phase 2 已批准目标契约。实现范围和状态以 `docs/spec-phase2.md` §0 为准；本文件本身不构成产品承诺。
 >
@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | `直接观测` | 本仓库自有代码 / 测试 / campaign 运行验证 | 由我们自己的 `campaign/` 真实运行、离线回归或对报告代码的核查得到 |
 | `上游源码核实` | 固定提交的官方开源仓库源码、包元数据和许可证 | 可证明上游在该提交的具体实现边界；不能证明其未来版本，也不能自动生成 Xirang 产品契约 |
+| `固定版本源码映射解读` | 第三方对可取得的发布包/source map 做逐文件解析，并固定分析版本与报告提交 | 可作为内部机制和测试假设的高价值补充；不得把工具数量、私有开关、函数名或未公开行为写成厂商官方稳定事实，关键结论仍需官方文档、开源源码或 Xirang A/B 交叉验证 |
 | `上游制品核实` | 官方镜像仓库的 OCI manifest、config、history 与不可变 digest | 可证明该镜像制品在审计时的架构、默认用户、构建历史与体积边界；不能替代漏洞扫描或 Xirang 运行验证 |
 | `官方声明` | 供应商官方文档 / 公告 | 来自 arXiv 官方元数据、Cognition/Devin 官方 blog/docs、NVD 等一手权威来源 |
 | `多源交叉验证` | ≥2 个**独立**来源一致 | 两个及以上互不派生的来源得出相同结论 |
@@ -41,8 +42,43 @@
 | 离线确定性基线：**153 unit + 85 非 Docker 集成 + 33 Docker 集成全绿**；ruff/format 通过 | `直接观测` | §1(L46-48)、§8(L408) | 可无网络重跑的可证伪平台契约保证 |
 | scripted×真实 Docker 语义矩阵 **31/31 收口、31/31 正确、0 残留**（覆盖熔断/预算/超时/背压/取消/导入导出） | `直接观测` | §8(L410-414) | 平台侧确定性语义与供应商可用性解耦 |
 | 隔离不变量由 33 项 Docker 集成测试覆盖（非 root、只读根、network=none、内存/CPU/pids/tmpfs 限额、启动探针） | `直接观测` | §9(L427-428) | Phase 2 安全隔离的既有测试覆盖面 |
+| **任务会话边界**：现有压力与 Docker 证据已覆盖单控制面进程内的 FIFO/有界队列、并发上限、取消、关闭和资源回收；任务引用、事件序号和清理账本仍在内存，未覆盖重启后的任务查询、事件续读和结果/清理对账 | `代码审计 + 尚未验证` | `backend/xirang/scheduler/scheduler.py`：`asyncio.Queue`、`_entries`、`next_event_id`、`_deletion_retries` 全为进程内状态；现有 campaign §7ter/§10 | 证明复杂调度不是当前缺口；触发 M10 Task Execution Session。M10 前不得声称有权威持久任务历史或跨重启恢复；Worker lease/fencing 仍属 roadmap |
 | 凭据卫生：全键值扫描确认产物/JSON/事件/报告无完整 key 明文；`.env`、`campaign/` 均被 `.gitignore` 排除 | `直接观测` | §9(L429-433)、报告开头(L9-10) | 凭据处理达标，可延续到 Phase 2 |
 | **未发现平台实现缺陷**（Blocker/High/Medium 均为"无"）；未为任何失败放宽安全约束或改核心契约 | `直接观测` | §1(L63)、§6(L184-194) | 现有 MVP 平台契约在本轮范围内无需返工 |
+
+### 2.1 行业任务执行形态核对（2026-07-30）
+
+以下只记录厂商公开的产品行为，不推断其私有调度实现：
+
+| 公开行为 | 等级 | 官方来源 | 对 Xirang 的约束 |
+| --- | --- | --- | --- |
+| Claude Code 的核心循环是收集上下文、采取行动、验证结果；用户可中断和补充信息 | `官方文档` | [How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works) | M8 verifier、事件与用户可见结果优先于复杂调度算法 |
+| Claude Code 云端每个 session 使用独立环境，可后台持续并让多个 session 独立并行；公开文档没有披露 lease/fencing 等内部实现 | `官方文档` | [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Security](https://code.claude.com/docs/en/security) | M10 对齐“一个任务一个隔离 Execution Session、后台可查询、可审阅”，不得把未公开的分布式机制冒充竞品设计 |
+| Codex Cloud 为任务创建容器、checkout 仓库、执行 setup、运行 Agent Loop，最后展示结果与 diff；支持独立云环境和并行委派 | `官方文档` | [Cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environment.md)、[Codex cloud](https://developers.openai.com/codex/cloud) | M10 需要统一环境、日志、结果和审阅入口；不要求第二轮先实现通用工作流引擎 |
+| GitHub Copilot cloud agent 在独立 ephemeral development environment 中后台完成单仓库/单分支任务，执行测试并进入 PR review 流程 | `官方文档` | [About GitHub Copilot cloud agent](https://docs.github.com/en/copilot/concepts/coding-agent/coding-agent) | 保持任务边界简单、隔离、可验证、可审阅，并设置明确超时；复杂多资源调度继续延期 |
+
+**归纳（项目决策，不是厂商内部事实）**：三家公开行为共同支持 `Task -> isolated Execution Session -> Agent Loop -> verification/result -> review/follow-up`。因此 M10 只建设单部署 Task Execution Session；PostgreSQL 专用队列、独立 Worker、lease/heartbeat/fencing、跨进程接管和复杂能力匹配留在 roadmap，直到 Xirang 出现相应瓶颈。
+
+### 2.2 Agent Harness 能力核对（2026-07-30）
+
+本节回答“哪些机制能直接提升当前单 Agent 完成率”。证据按来源分层：Claude/Codex 官方文档证明公开产品语义；OpenHands 固定提交 `421601e47322df382233b5775a49ad13b6b8fa16` 证明开源实现；OpenedClaude 固定提交 `a52d83b77961a2c5e2df60ba26f951bd2a0d7e40` 基于 `@anthropic-ai/claude-code@2.1.88` source map，提供 Claude Code 内部机制的版本化深度解读。后者不是 Anthropic 官方源码，但其机制细节会被认真用于 Xirang 设计和 A/B 假设。
+
+| 能力 / 机制 | 等级 | 在线证据 | 对 Xirang 的裁定 |
+| --- | --- | --- | --- |
+| Claude Code 的公开 Agent 循环是收集上下文、采取行动、验证结果；工具结果进入后续决策，用户可以中断或补充信息 | `官方文档` | [How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works.md)、[Agent loop](https://code.claude.com/docs/en/agent-sdk/agent-loop.md) | M11 继续保持简单自主循环；增强点放在 Model View、工具反馈、steering 和 verifier，不建设复杂调度算法 |
+| Claude Code 把 `CLAUDE.md` 当模型上下文而非强制安全配置；根项目指令和稳定规则在 compaction 后重新注入，路径级规则按需加载 | `官方文档` | [Memory](https://code.claude.com/docs/en/memory.md)、[Context window](https://code.claude.com/docs/en/context-window.md) | M11 首批只加载根项目指令并记录 digest/截断；平台安全规则保持独立。路径级动态规则和自动记忆继续延期 |
+| Codex 自动加载分层 `AGENTS.md`，更接近 cwd 的指令优先；支持自动/手动 compaction、运行中 steer 和立即 interrupt | `官方文档` | [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Prompting: steering and queuing](https://learn.chatgpt.com/docs/prompting#steering-and-queuing)、[Codex App Server](https://developers.openai.com/codex/app-server)（`turn/steer`、`turn/interrupt`、`thread/compact/start`） | Xirang 采用根 `AGENTS.md`、缺失时回退根 `CLAUDE.md` 的自有兼容顺序；不声称 Codex 原生读取 `CLAUDE.md` 或 Claude Code 原生读取 `AGENTS.md`。M11 使用独立 HTTP steer + SSE 状态，cancel 保持立即 interrupt，不引入 pause/resume |
+| OpenHands Model View 显式维护 Observation 唯一、Action/Observation 配对、同一 LLM response batch 原子性和 tool loop 原子性 | `上游源码核实` | [observation_uniqueness.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-sdk/openhands/sdk/context/view/properties/observation_uniqueness.py)、[tool_call_matching.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-sdk/openhands/sdk/context/view/properties/tool_call_matching.py)、[batch_atomicity.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-sdk/openhands/sdk/context/view/properties/batch_atomicity.py)、[tool_loop_atomicity.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-sdk/openhands/sdk/context/view/properties/tool_loop_atomicity.py) | M11 增加 `ModelViewSnapshot + ModelViewValidator`，在 LLM 调用前和 M10 恢复审计时验证完整性；Xirang 当前单 action 只实现所需不变量，不复制整套 condenser |
+| OpenHands 默认、GPT-5、Gemini preset 使用不同文件工具形状：FileEditor、ApplyPatch、Read/Write/Edit/ListDirectory | `上游源码核实` | [default.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-tools/openhands/tools/preset/default.py)、[gpt5.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-tools/openhands/tools/preset/gpt5.py)、[gemini.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-tools/openhands/tools/preset/gemini.py) | 工具 schema 必须绑定 provider/model/preset 版本；先做 `bash-only` 与最小文件工具 preset 的逐模型 A/B，不把 `apply_patch` 幻觉直接解释为应全局开放该工具 |
+| OpenHands StuckDetector 覆盖重复 action/observation、重复 action/error、Agent monologue 和 A-B 交替循环 | `上游源码核实` | [stuck_detector.py](https://github.com/OpenHands/software-agent-sdk/blob/421601e47322df382233b5775a49ad13b6b8fa16/openhands-sdk/openhands/sdk/conversation/stuck_detector.py) | M11 在现有连续指纹上补重复错误、交替模式和无进展检测；保持确定性，只允许一次策略纠偏，不调用 critic Agent |
+| Claude Code QueryEngine 区分会话级状态与每轮 `query()`，每轮使用不可变快照；工具池在发送给模型前过滤并稳定排序 | `固定版本源码映射解读` | [QueryEngine](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/01-query-engine.md)、[Tool System](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/02-tool-system.md)、[免责声明](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/DISCLAIMER_CN.md) | M11 为每次 LLM 调用记录 event watermark、plan/steering/preset 版本和 view digest；同一次 provider 重试复用快照，运行中配置不改变工具集合 |
+| Claude Code 文件工具共享 FileStateCache：Read 记录状态，Edit 校验旧内容唯一性和过时写入；大工具结果写入磁盘并返回预览与可再次读取的路径 | `固定版本源码映射解读` | [Tool System §11-13](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/02-tool-system.md) | 文件工具实验至少实现 path/symlink/digest/stale-write 保护；M11 增加 task-scoped opaque `output_ref` 和 stdout/stderr head+tail 预览，但仍受 sandbox hard limit 与清理策略约束 |
+| Claude Code microcompact 先清理旧工具结果，再按完整 API 轮次压缩；压缩逻辑显式保护 tool pair 和 response batch 不变量 | `固定版本源码映射解读` | [Compact System](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/11-compact-system.md) | M11 采用“typed stub → 整事务移除”的确定性两级冷凝；LLM 摘要、repo map、RAG 和跨会话记忆仍属 Experimental/R6 |
+| Claude Code append-only transcript 恢复时检查链、孤立工具结果和 interrupted turn；Bridge 使用 SSE/POST、投递状态和冲突裁决处理远程会话 | `固定版本源码映射解读` | [Session Persistence](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/09-session-persistence.md)、[Bridge System](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/13-bridge-system.md) | M10/M11 增加 EventLog/snapshot 高水位对账、dangling Action 合成闭合和 steering received→applied/rejected 终态；单部署第二轮仍不引入 worker epoch/lease/fencing |
+| Claude Code withRetry 按错误码分策略（429 遵守 Retry-After、上下文溢出缩 max_tokens 重试、前台/后台分层），并将 prompt-too-long 单列为可恢复错误而非直接失败 | `固定版本源码映射解读` | [QueryEngine §7](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/01-query-engine.md)、[Services/API §3](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/15-services-api-layer.md) | M7 重试增量：遵守 `Retry-After` + 抖动防并发放大；`context_length_exceeded` 单列 `CONTEXT_OVERFLOW`（不进工具协议路径），交 M11 冷凝接管重试。Xirang 墙钟硬预算下不采用无限重试 |
+| Claude Code prompt cache 键对 system prompt 前缀、工具排序和 beta header 字节敏感；用锁存 + 分区稳定排序 + 动态边界保持缓存稳定，单次翻转成本 ×12 | `固定版本源码映射解读` | [Services/API §5](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/15-services-api-layer.md)、[Tool System §8](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/02-tool-system.md)、[Context Assembly](https://github.com/openedclaude/claude-reviews-claude/blob/a52d83b77961a2c5e2df60ba26f951bd2a0d7e40/architecture/zh-CN/10-context-assembly.md) | 百炼/OpenAI 支持 prompt caching：design P1 加"稳定前缀/动态后缀 + 工具冻结排序 + transport 冻结"公理；M7.1 A/B 因子只动动态后缀并区分缓存创建/命中 token，否则污染归因。Anthropic 私有 `cache_edits` 无损删中间不可用，冷凝按删除即失效后缀估算 |
+
+**采用结论**：第二轮真正需要加强的是单 Agent Harness，而不是调度复杂度。Build now 包含根项目指令、working plan、可审计 Model View、完整性验证、确定性两级冷凝、有界可恢复输出、action 边界 steering、stuck detection 和 M8 verifier 闭环；模型专用文件工具作为正式 gated A/B。此外吸收三项贯穿性工程约束：prompt cache 稳定性（稳定前缀/动态后缀 + 工具冻结排序，进 design P1 与 M7.1 A/B 受控变量）、重试遵守 `Retry-After` + 抖动的并发反放大、上下文溢出单列 `CONTEXT_OVERFLOW` 交冷凝接管。通用 hooks/plugins/MCP、多 Agent、并行工具、LLM 摘要、长期记忆、无限重试和复杂恢复不因上游存在而自动进入范围。
 
 **审计更正记录（同一主题记录 both 版本 + 标注更正）：**
 
@@ -90,6 +126,20 @@
 | 错误分类符合 design D5：`401`→不可重试；`429`→可重试；`400 tool_use_failed`→不可重试 | `直接观测` | §7(L204-206) |
 | "更强/更大" ≠ "更可用"：Groq 内 120b(33%)、llama-70b(31%) 在最简单 hello 任务上均低于 20b，根因是工具调用序列化格式兼容性而非推理能力 | `直接观测` | §7bis(L219-220,L233-236) |
 | `campaign/_env.py` 支持 groq/openrouter/bailian 三 provider，无需改码即可切换模型重跑分层矩阵 | `直接观测` | §7bis 模型切换机制(L284-294) |
+
+### 3.4 Responses transport 官方兼容矩阵（2026-07-30）
+
+本节只记录供应商公开协议事实；“因此 Xirang 采用何种状态与 fallback 策略”是我方工程裁定，已进入 `docs/spec-phase2.md` §6 与 `docs/design-phase2.md` P-LLM-TRANSPORT。官方文档证明端点和字段存在，不替代 Xirang 真实工具循环准入测试。
+
+| Provider | 官方协议事实 | 等级与来源 | 对 Xirang 的约束 |
+| --- | --- | --- | --- |
+| OpenAI | 官方将 Responses 描述为 Chat Completions 的演进，并推荐新项目使用；输入/输出是 typed Items，`function_call` 与 `function_call_output` 通过 `call_id` 关联；可用 `store: false`，也可用 `previous_response_id` 链接响应，但后者不继承上一轮顶层 `instructions`；Responses streaming 使用 typed SSE | `官方声明`：[Migrate to the Responses API](https://developers.openai.com/api/docs/guides/migrate-to-responses)、[Create a response](https://developers.openai.com/api/reference/resources/responses/methods/create) | Chat 与 Responses 不能共用原始序列化器；首版采用 `store:false + manual_items`，每轮显式重发稳定 instructions，不依赖服务端状态 |
+| Groq | 提供 `POST https://api.groq.com/openai/v1/responses`，当前标 beta，支持 function calling；官方列出不支持 `previous_response_id`、`store`、`truncation`、`include`、`safety_identifier`、`prompt_cache_key` 和 reusable prompt | `官方声明`：[Groq Responses API](https://console.groq.com/docs/responses-api) | Responses 请求必须省略不支持字段并完整重放 typed Items；不能用 OpenAI 的状态链或 encrypted reasoning include 作为通用基线 |
+| 阿里云百炼 | 提供 `/compatible-mode/v1/responses`，文档展示 function calling、streaming、`previous_response_id` 与 `store`；支持模型表包含 `qwen3.7-flash`。官方同时说明只处理文档列出的参数，未列出的 OpenAI 参数可能被忽略，且 `background` 等能力不支持 | `官方声明`：[OpenAI 兼容 Responses API](https://help.aliyun.com/zh/model-studio/openai-compatible-responses/)、[通过 OpenAI Responses 调用千问](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-responses) | 只发送百炼文档明确支持的参数子集；即使支持服务端状态，M7R 仍使用无状态手工重放，区域/模型组合须独立 E2E |
+| OpenRouter | 提供 `https://openrouter.ai/api/v1/responses`，支持 typed Items、reasoning、tool calling 与 streaming；官方明确该端点**仅无状态**，请求设置 `store:true` 或非空 `previous_response_id` 会返回 400；工具结果通过 `function_call_output.call_id` 配对 | `官方声明`：[Responses overview](https://openrouter.ai/docs/api_reference/responses/overview)、[Tool calling](https://openrouter.ai/docs/api_reference/responses/tool-calling)、[Error handling](https://openrouter.ai/docs/api_reference/responses/error-handling) | 必须完整重放上下文并省略状态字段；400 不能被解释成“自动改发 Chat”的信号 |
+| 未验证 `openai-compat` | “兼容 OpenAI”不能证明实现了 `/responses`、typed Items 或同一字段子集 | `我方保守裁定`（由上述供应商差异归纳） | 默认只允许 `chat_completions`；Responses 只能通过显式 Provider Profile、管理员准入和真实端点 gate 放行 |
+
+**共同结论（项目决策）**：基础 Responses transport 已具备明确行业与官方协议依据，但各站点状态能力不一致。Phase 2 M7R 因此选择 `Provider Profile 显式声明 + Run 前冻结 transport + manual typed Items replay + 禁止同 Run fallback`，而不是引入 LiteLLM、动态探测或自动路由。真实准入结果必须按 provider/model/transport/transport schema 分开记录，Chat 证据不得自动继承给 Responses。
 
 ---
 
@@ -279,7 +329,7 @@ OpenHands 当前运行时已经从旧 `opendevin/sandbox` 制品演进到独立 
 | 三份报告**共同结论**（核心闭环、FastAPI+Docker SDK+官方 LLM SDK+单 bash 工具、上下文滑窗、MVP 不做回滚） | `多源交叉验证`（3 份独立报告） | §二(L81-89) |
 | CVE-2026-5843 更正：真实存在但为 macOS Docker Desktop **Model Runner** 漏洞（4.56.0 起、4.71.0 前修复），**非通用容器逃逸**；由 NVD 复核 | `官方声明`（NVD）/ `多源交叉验证` | §一 1(L73)、§七(L153)、§九(L183) |
 | "Docker 默认隔离不足"方向成立但不能由该 CVE 支撑；命令白名单方案与"自主任意 bash"产品语义冲突，采"沙箱即防线" | `多源交叉验证`（审计裁定 + 业界 E2B/OpenHands 共识） | §一 2(L74)、§三 C2(L95) |
-| OpenAI Responses API 为官方推荐方向但第三方兼容端点默认缺失，MVP 坚持 Chat Completions；`store=false` 对 Chat Completions 适用（官方迁移指南） | `官方声明` | §七(L154-156) |
+| **历史 MVP 裁定**：当时尚未逐供应商核实 Responses 端点，因此 MVP 坚持 Chat Completions；“第三方兼容端点默认缺失”不能继续作为当前事实。2026-07-30 已由本文件 §3.4 的 OpenAI/Groq/百炼/OpenRouter 官方矩阵取代，基础 Responses transport 已晋级 Phase 2 M7R | `历史审计记录 + 当前官方复核` | §七(L154-156)；本文件 §3.4 |
 | 无官方 kill exec API（moby/moby#9098）；命令超时采沙箱内 runner(独立进程组+TERM/KILL+输出限量) | `官方声明`（moby issue） | §七(L157)、§八(L166) |
 | 四轮复核落地：succeeded≠客观正确、清理两阶段拆分、`preparing` 阶段+取消双检查、结果文件化因同 UID 伪造风险删除(改 exec 断开即销毁)、后台作业移入 roadmap R10、D16 冻结契约 | `直接观测`（我方决策记录） | §九(L174-183) |
 

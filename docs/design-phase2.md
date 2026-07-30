@@ -18,7 +18,9 @@
 2. **不回退 MVP 契约**：Phase 2 新增以“在 MVP 契约上追加”为主；确需取代既有 D 条目时按 §0 逐项晋级并同步 `docs/design.md`，不修改既有枚举值语义使 MVP 客户端解析失效。
 3. **可观察性优先**：任何新能力先落到事件流成为可回放、可审计的事件，再谈 UI 与自动化。
 4. **安全不变量延续**：见 `docs/spec-phase2.md` §1 第 4 条。所有用户命令通道（steering、后续 approval）都是**不可信提案通道**，enforcement point 仍在 ToolDispatcher → SandboxBackend → Docker/OS。verifier 的反馈同样是不可信输入，不得提权。
-5. **分项状态**：Gate 0 Trace、Provider/Model Profile、**工具协议与 ACI A/B（M7.1，治本主线）**、Responses Transport（M7R）、供应商侧工具协议纠偏（M7.5，兜底）、任务执行会话（M10）、受限 verifier、公开 Git 工作区来源（M9）、Agent Capability Core（M11）、UI-0/UI-1 进入首批开发；M10 与 M8/M9/M11 共享任务阶段、事件和结果投影，不引入复杂分布式调度前置。M9 必须先通过 clone egress gate。**治本/兜底顺序**：M7.1 用同模型 A/B 定位并修正工具调用兼容性根因（prompt 表述、工具命名与 schema、provider 侧格式），是直接作用于真实成功率的主线；M7.5 只是在根因未能覆盖的供应商 400 拒绝上追加有界纠偏兜底，不得替代 M7.1 的治本地位。文件编辑接口（`read_file/edit_file`/受限 patch）改变默认 preset 仍是 M11 的 gated 实验，不在 M7.1 范围。Browser/Desktop 为已批准但 gated；LLM 摘要与检索、计划审批、抢占式/后台 steering 只允许实验；HITL、服务端 Responses 会话和模型路由继续留 roadmap。
+5. **失败方向公理（fail-closed / fail-open）**：每个组件的失败必须有明确、统一的方向裁决——**涉及安全、凭据、用户数据、终态正确性的失败一律 fail-closed**（未知即拒绝：未知工具、未识别错误类别、判别器缺失、egress 配置缺失、verifier 结果不确定、恢复审计不一致都收口为拒绝/失败，不猜测放行）；**仅涉及非关键外部配置/服务的失败可 fail-open**（如可观察性后端、非关键远程配置不可达时用本地默认，不阻塞核心循环）。核心 Agent 循环与终态判定永远不因外围服务降级被阻塞，也永远不因外围服务降级被放宽安全。该公理是后续每个 gate（M7 重试、M8 verifier、M9 egress、M10 清理）失败分支的统一裁决依据，不逐条重述。
+6. **Prompt Cache 稳定性优先**：已准入 Provider（百炼、OpenAI）支持 prompt caching，缓存键对 system prompt 前缀、工具定义顺序和请求头的字节级变化敏感。契约要求：(a) system prompt 分**稳定前缀**（身份、平台安全规则、工具授权语义）与**动态后缀**（任务、项目指令、预算、working plan、steering），A/B 与运行时改动只作用于动态后缀，不在会话/任务内翻转稳定前缀；(b) 工具定义在单次 Run 内**稳定排序并冻结**（绑定 `tool_preset_id + tool_schema_version`），不每轮重排；(c) 影响缓存键的请求字段（如 transport/beta 类开关）在 Run 创建时冻结，运行中不切换（延续 M7R 的 transport 冻结）。缓存失效直接放大 token 成本，也会污染 M7.1 A/B 的 token 归因，因此它同时是成本约束和度量正确性约束。
+7. **分项状态**：Gate 0 Trace、Provider/Model Profile、**工具协议与 ACI A/B（M7.1，治本主线）**、Responses Transport（M7R）、供应商侧工具协议纠偏（M7.5，兜底）、任务执行会话（M10）、受限 verifier、公开 Git 工作区来源（M9）、Agent Capability Core（M11）、UI-0/UI-1 进入首批开发；M10 与 M8/M9/M11 共享任务阶段、事件和结果投影，不引入复杂分布式调度前置。M9 必须先通过 clone egress gate。**治本/兜底顺序**：M7.1 用同模型 A/B 定位并修正工具调用兼容性根因（prompt 表述、工具命名与 schema、provider 侧格式），是直接作用于真实成功率的主线；M7.5 只是在根因未能覆盖的供应商 400 拒绝上追加有界纠偏兜底，不得替代 M7.1 的治本地位。文件编辑接口（`read_file/edit_file`/受限 patch）改变默认 preset 仍是 M11 的 gated 实验，不在 M7.1 范围。Browser/Desktop 为已批准但 gated；LLM 摘要与检索、计划审批、抢占式/后台 steering 只允许实验；HITL、服务端 Responses 会话和模型路由继续留 roadmap。
 
 ---
 
@@ -310,7 +312,8 @@ API 错误表在 MVP D16 基础上增量增加：
 - provider 侧格式兼容（strict/tool_choice 组合对不同端点的接受度）。
 - 参考 SWE-agent ACI 研究：Agent-Computer Interface 本身显著影响软件任务表现（证据矩阵登记为多源）。
 - **方法**：同模型、同负载、只变一个因子，走 P-GATE0-3 版本化轨迹归因。首批只允许把经 A/B 证明有正向收益且不回退 verified baseline 正确率的因子写成默认；无 A/B 数据前不把任一 prompt/工具改动写成契约。
-- **交付门槛**：至少覆盖百炼 `qwen3.7-flash`（verified baseline）与 Groq 三实验模型；对每个改动因子给出 before/after 客观 verifier 正确率、供应商 400 协议拒绝率、tokens 与墙钟，按错误类别分开统计。收益为零的因子不写入默认，但必须如实记录。
+- **Prompt Cache 受控变量（延续 P1 第 6 条）**：A/B 因子必须落在 system prompt 的**动态后缀**或集中的工具 schema 块，稳定前缀（身份、平台安全规则、工具授权语义）与工具排序在整个 A/B 期间冻结。否则每改一个因子就整段缓存失效，不同因子的 token 成本不可比，污染下条"tokens 归因"门槛。token 度量必须区分 `cache_creation` 与 `cache_read`（或供应商等价字段），不能只报总 token。
+- **交付门槛**：至少覆盖百炼 `qwen3.7-flash`（verified baseline）与 Groq 三实验模型；对每个改动因子给出 before/after 客观 verifier 正确率、供应商 400 协议拒绝率、tokens（区分缓存创建/命中）与墙钟，按错误类别分开统计。收益为零的因子不写入默认，但必须如实记录。
 
 ### P-RUNTIME-2 完成判定接入
 
@@ -345,6 +348,8 @@ P-VERIFY 在此落地为 runtime 行为：`finish` → 冻结候选 → verifier
 - **准入清单（用户裁定，已确认）**：百炼 `qwen3.7-flash` 在 2026-07-26 的固定 campaign/harness 基线上标 `已验证基线`（Stage 2 gate 达标：pytest 10/10 真实退出码 + 测试文件未改、TODO 5/5、并发 3/3）；Groq `gpt-oss-20b`/`gpt-oss-120b`/`llama-3.3-70b` 标 `实验`。准入状态变更须有 verifier 强化证据。
 - **首批装配**：composition root 从启动配置解析一个活动 `ProviderProfile + ModelProfile + LLMTransport` 并注入全部 Worker。任务快照记录该解析结果，但 `POST /tasks` 不增加逐任务 provider/model/transport 选择字段。多 profile 注册表是能力描述，不是自动路由器。
 - **429 与模型错误分离**：profile 显式区分供应商负载边界（可重试、可节流缓解）与模型能力/契约不兼容（重试无用），避免把 429 当模型能力（REPORT §7quater 明确要求）。
+- **重试退避与并发反放大**：Xirang 是 `max_concurrent_tasks` 并发平台，多个任务同时撞 429 会同步退避、同步重试，形成 thundering herd。重试策略必须：(a) 供应商返回 `Retry-After`（或等价）时**优先遵守服务器指令**，而非纯 `base_delay * 2^attempt`；(b) 指数退避叠加**随机抖动（jitter）**，避免并发任务重试对齐；(c) 退避等待继续计入全局墙钟预算，取消优先。这些是对现有 `RetryPolicy` 的增量，不改变错误分类，不引入无限重试（与墙钟硬预算冲突的 UNATTENDED 无限重试明确不采用）。
+- **上下文溢出单列分类**：供应商返回的 `context_length_exceeded` / prompt-too-long 类 400 **不得**被归入工具协议错误路径（那会把可恢复的上下文压力直接判死为 `llm_error`）。它必须单独识别为上下文容量错误：优先触发 M11 的确定性冷凝（P-AGENT-CORE-3A）后以相同不可变输入重试一次；冷凝后仍超限则按既有 `limit_exceeded` 语义收口，不伪装成模型能力失败。判别不到明确标识时按 fail-closed 收口，不猜测重试。
 - **不做**：LiteLLM、自动多模型路由、自动降级——这些进实验轨/roadmap R7，先解决“按模型准入 + 能力声明”这一已证明的问题。
 
 ---
@@ -418,6 +423,7 @@ P-VERIFY 在此落地为 runtime 行为：`finish` → 冻结候选 → verifier
 - 冷凝以完整 API 轮次或完整 Action/Observation 事务为原子单位。第一层只把较旧、可重现的工具结果替换为 typed stub，保留 tool name、平台/provider ID、status、exit code、原始 stdout/stderr 字节数、digest、截断标记和可选 `output_ref`；assistant tool call 与 tool result 仍同时存在。
 - 第一层后仍超过目标，第二层才整组移除最旧事务。稳定 system/task/project instructions、当前预算、working plan、已应用 steering 和最新完整事务不能被拆开。
 - 冷凝是 Model View 投影，不改写权威 EventLog。第一版不调用 LLM 摘要，不做 repo map、向量检索、跨会话记忆或任意 checkpoint；高级上下文仍属 P-EXP-CONTEXT。
+- **主动触发 vs 被动触发**：冷凝正常在每次 LLM 调用前按估算 token 是否超目标**主动**触发。此外，当供应商返回 `context_length_exceeded` / prompt-too-long 类 400（P-PROVIDER 已将其单列出工具协议路径）时，作为**被动**恢复触发一次冷凝并以相同不可变输入重试；冷凝已到第二层仍无法降到限额以下时按 `limit_exceeded` 收口，不反复重试、不伪装成模型能力失败。被动触发不改变冷凝的确定性原子单位规则。缓存代价按"删除即失效后缀"估算——Xirang 的 Provider 没有 Anthropic 私有的 `cache_edits` 无损删中间能力，冷凝任何较旧事务都会使其后所有缓存前缀失效，因此第二层整组移除应尽量一次移到位而非频繁小步移除。
 
 #### P-AGENT-CORE-3B 有界可恢复输出
 

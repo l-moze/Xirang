@@ -168,6 +168,8 @@ uv run pytest tests/integration/test_sse.py -q
 - `qwen3.7-flash` 只在“百炼 + 固定 campaign 基线”下标 `verified_baseline`；未知模型默认 `experimental`。
 - 首批仍由控制面启动配置选择一个活动 provider/model profile；`POST /tasks` 不增加逐任务选模/transport 字段，registry 不承担路由。M7 先冻结字段，M7R 再实现 Responses adapter。
 - 429/5xx 可按 provider 策略重试；400 tool protocol、401 和本地 schema 错误不得盲目重试。
+- **退避与并发反放大**（对现有 `retry.py` 的增量，不改分类）：供应商返回 `Retry-After` 时优先遵守服务器指令；指数退避叠加随机抖动（jitter），避免并发任务重试对齐形成 thundering herd；退避等待继续计入全局墙钟预算，取消优先。不引入无限重试。
+- **上下文溢出分类分离**：当前 `retry.py:category_of` 把所有 `BadRequestError` 归入 `TOOL_PROTOCOL`，会把 `context_length_exceeded` / prompt-too-long 误判为工具协议错误直接 `llm_error` 终止。M7 新增独立识别：从供应商错误体（code/message）判定上下文溢出 → 归入新的 `CONTEXT_OVERFLOW` 类别（不重试、不进工具协议纠偏），供 M11 冷凝在 Agent Loop 层接管重试。**M11 落地前的降级行为**：`CONTEXT_OVERFLOW` 直接按既有 `limit_exceeded` 收口（无冷凝则无法重试），不得回退成 `TOOL_PROTOCOL` 或 `llm_error`；M11 落地后再由冷凝接管一次重试。判别不到明确标识时 fail-closed 按既有 `llm_error` 收口，不猜测。
 - 任务 snapshot/API 公开 profile ID、model、admission 和证据版本，不公开 key/base URL。
 - 不实现自动选模、自动降级或跨 provider 路由。
 
@@ -183,6 +185,7 @@ uv run mypy backend
 - 百炼 verified 场景保持 Stage 2 门槛。
 - Groq 三模型仍显示 experimental；429 与工具协议失败分开统计。
 - Profile 改动不得改变凭据扫描结果。
+- `retry.py` 单测新增：`Retry-After` 优先于指数退避；退避含 jitter；`context_length_exceeded` 类 400 归入 `CONTEXT_OVERFLOW` 而非 `TOOL_PROTOCOL`，且不重试、不进工具协议纠偏路径。
 
 ## 5A. M7.1 - 工具协议与 ACI A/B（治本主线）
 
@@ -212,6 +215,7 @@ uv run mypy backend
 - A/B 因子严格限于**不改变平台安全、预算、终态、工具授权语义**的三类：system prompt 表述（工具用法、禁伪工具标记）、工具命名与 schema、provider 侧请求格式（strict/tool_choice/parallel_tool_calls 组合）。
 - 每个因子取值绑定 M6 版本化 trace（`system_prompt_version`、`tool_schema_version`）与 M7 `ModelProfile`，可复用 M11 的 `tool_preset_id + tool_schema_version` 冻结机制记录维度；但 M7.1 首批只在 **bash-only 内部**做 prompt/命名/schema/格式 A/B。
 - **文件编辑工具（`read_file/edit_file`/受限 patch）改变默认 preset 不在 M7.1**，属 M11 的 gated 实验（§6.7）；M7.1 与其共用 A/B 方法和版本化归因，但不在 M7.1 默认路径引入编辑工具。
+- **Prompt Cache 受控变量（design P1 第 6 条）**：A/B 因子必须落在 system prompt 动态后缀或集中的工具 schema 块；稳定前缀（身份、平台安全规则、工具授权语义）和工具排序在整个 A/B 期间冻结。token 度量区分 `cache_creation` 与 `cache_read`（或供应商等价字段），不能只报总 token——否则不同因子的成本不可比，污染归因。
 - 同模型、同负载、单变量：一次实验只改一个因子；结果按 provider/model/prompt/schema 版本归因。
 - 只有经 A/B 证明正向、且不回退 `qwen3.7-flash` verified baseline 正确率的因子才写成默认；无数据前不私改核心提示、不放宽平台本地校验。
 
@@ -409,12 +413,14 @@ M11 的目标是提升单 Agent 在长任务中的方向保持、上下文完整
 - 每次 LLM 调用前生成不可变 `ModelViewSnapshot`。至少记录 `event_high_watermark`、项目指令 digest、working plan revision、已应用 steering ID、`tool_preset_id`、`tool_schema_version`、view digest、估算 token 和完整/冷凝/移除事务计数。
 - EventLog / Action / Observation 仍是唯一权威历史；Model View 只从高水位以内的历史派生，不单独维护可漂移的消息账本。同一次 provider 有限重试必须复用同一快照；在途请求期间到达的 steering 只进入下一次快照。
 - `RunMetadata`、Task snapshot 和 trace 以向后兼容可选字段记录 model-view/preset 版本。M7 `ModelProfile` 的准入证据同时绑定已验证 `tool_preset_id`，未知组合默认 experimental。
+- **Prompt Cache 稳定性（design P1 第 6 条）**：Model View 的稳定前缀（system prompt 身份/安全规则/工具授权、冻结的工具定义与排序）在会话/任务内保持字节级稳定，动态后缀（任务、项目指令、预算、working plan、steering、事务）追加在后；provider 有限重试复用同一快照即天然保持缓存键稳定。冷凝删除旧事务会失效其后缓存前缀（Provider 无 `cache_edits`），这是可接受代价但应尽量少触发、每次到位。
 
 ### 6.3 完整性验证、冷凝与输出恢复
 
 - `ModelViewValidator` 在每次 LLM 调用前验证：每个非空平台 Action ID 恰有一个 Observation、Observation 唯一、tool result 不孤立、同一响应/事务没有被拆开。失败时不得继续调用 LLM，记录结构化内部错误并按既有终止原因失败关闭。
 - 与 M10 的恢复交叉 gate：发现已持久化 Action 无 Observation 时，不恢复旧 LLM 或 shell 进程；先写入有界 synthetic interrupted/cancelled Observation 闭合因果链，再如实失败。snapshot 的事件高水位不得领先 EventLog。
 - 上下文超目标时先把较旧、可重现工具结果替换为 typed stub，保留工具名、平台/provider ID、状态、exit code、stdout/stderr 原始字节数、digest、截断标记和可选 `output_ref`；仍超限才整组移除最旧事务。system/task/project instructions、预算、当前计划、已应用 steering 和最新完整事务不得拆分。
+- **主动 + 被动两种触发**：正常按每轮估算 token 超目标主动冷凝；此外接收 M7 分类出的 `CONTEXT_OVERFLOW`（供应商 `context_length_exceeded` 类 400）作为被动触发，冷凝后以相同不可变输入重试一次，第二层仍超限则按 `limit_exceeded` 收口，不反复重试、不误判为模型能力失败。Provider 无 Anthropic 私有 `cache_edits`，冷凝任何旧事务都会失效其后缓存前缀，故第二层整组移除尽量一次到位。
 - stdout/stderr 分别使用独立 head+tail 额度，公开原始字节数、遗漏字节数、digest 和截断状态；不得继续由 stdout 抢占全部投影额度。
 - 在 sandbox hard limit 内但超过事件/Model View 上限的原始输出，可写入 task-scoped opaque `output_ref`。读取只允许当前 Task/Execution Session，采用固定 offset/limit、累计读取预算和终态留存期；引用不可包含宿主路径，随 M10 Session 清理。达到 sandbox hard limit 仍按既有 `output_limit_exceeded` 收口。
 - 第二轮不调用 LLM 生成摘要，不做 repo map、向量检索、跨会话记忆或任意 checkpoint/rewind。
@@ -468,6 +474,7 @@ uv run python scripts/verify.py --docker
 
 1. `AGENTS.md`、仅 `CLAUDE.md`、二者并存、超限、symlink 和无文件六类项目指令输入。
 2. provider 重试 view digest 不变；新 steering 只出现在下一快照；裁剪前后 tool call/result 和响应事务不拆分。
+2a. `CONTEXT_OVERFLOW` 被动触发一次冷凝并以相同不可变输入重试；冷凝到第二层仍超限时按 `limit_exceeded` 收口，不反复重试、不误判为模型能力失败。
 3. dangling Action、重复 Observation、孤立 tool result 和 snapshot 高水位超前均在 LLM 调用前失败关闭。
 4. stdout/stderr 双向超限、UTF-8 边界、opaque `output_ref` 分页、越权读取、终态清理和凭据扫描。
 5. plan 合法更新、非法原子拒绝、恢复 revision、计划未完成时 finish 仍由 verifier 决定。
