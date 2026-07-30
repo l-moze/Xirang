@@ -16,17 +16,21 @@
 
 ## R1 持久化与耐久执行
 
-候选内容：
+> **范围边界（2026-07-30）**：Phase 2 M10 只批准单部署 Task Execution Session、简单 FIFO/并发、阶段/事件/结果投影、取消/清理和有限重启语义。以下分布式所有权、复杂恢复与 checkpoint 能力仍是候选，不得从本节直接推导实现。
 
-- 数据库 TaskStore 和持久化 EventLog。
-- 控制面重启后的任务查询和恢复。
-- 外部任务队列、Worker 进程和重试策略。
-- 沙箱快照、暂停与恢复。
-- 多控制面实例的租约、所有权和一致性。
-- 权限隔离的可信执行结果通道（Runner 与不可信命令不同 UID），支撑 exec 断线后的结果恢复。
-- 任务级 SLA、容量预测，以及持久队列上的优先级、公平性、抢占和成本感知调度。
+后续候选内容：
 
-触发条件：内存状态丢失已经影响真实任务，或需要跨进程、跨节点运行。
+- PostgreSQL 专用队列/EventLog、独立 Worker 进程、原子 claim、lease/heartbeat/fencing 和跨进程故障接管。
+- Task/Run/Attempt 多层执行历史、自动基础设施重试、能力匹配和分布式 Reconciler。
+- 多控制面实例的 leader election、高可用与跨区域一致性。
+- 跨主机/跨云 Worker 和远程 SandboxBackend 的资源放置。
+- 自动扩缩容、预热池、镜像/快照缓存和成本感知容量调度。
+- 持久队列上的租户公平性、复杂优先级、抢占和 SLA。
+- 逐行动工作区 checkpoint、暂停/恢复和任意 LLM/命令中间点续跑。
+- 权限隔离的可信执行结果通道增强，支撑 exec 断线后在不重跑整个执行会话的情况下恢复确定结果。
+- 对外副作用的幂等协议与业务级 exactly-once。
+
+触发条件：M10 单部署 gate 已稳定，并实际出现多进程/多主机容量、控制面可用性、任务中间恢复或多租户 SLA 的明确需求与可量化瓶颈。
 
 ## R2 多 Agent 编排
 
@@ -99,14 +103,16 @@
 
 ## R7 LLM 编排层升级
 
+> **范围迁移说明（2026-07-30）**：基础 Chat Completions / Responses 双 transport、Provider Profile 显式准入、无状态 typed Items 重放和 Run 内禁止 fallback 已进入 Phase 2 **M7R / Approved Build now**，见 `docs/spec-phase2.md` §6、`docs/design-phase2.md` P-LLM-TRANSPORT 与 `docs/implementation-plan-v2.md` §5A。下列内容只保留 M7R 之外的编排升级，不再把“Responses API 专用适配器”整体留作未来候选。
+
 候选内容：
 
-- Responses API 专用适配器。
+- Responses typed streaming、`previous_response_id` / Conversations API、background mode、encrypted reasoning 专用字段与供应商原生托管工具。
 - OpenAI Agents SDK、LangGraph 或其他状态机框架。
 - LiteLLM 或独立模型网关。
-- 多模型路由、降级、统一计费和供应商故障切换。
+- 多模型/多 transport 自动路由、运行时降级、统一计费和供应商故障切换。
 
-触发条件：当前单一 Chat Completions 适配器无法满足已确认的模型能力或运维需求。
+触发条件：M7R 的显式单 transport 配置已无法满足经真实任务证明的状态延续、流式处理、托管工具或运维需求，并且新增编排层能在正确率、成本、延迟或可靠性上给出可复现收益。
 
 ## R8 产品界面与治理
 
