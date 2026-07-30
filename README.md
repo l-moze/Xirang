@@ -12,7 +12,7 @@ Xirang 是一个 Cloud Agent Platform 项目。用户提交自然语言任务后
 
 ## 当前阶段
 
-M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace、M4 平台闭环（调度/API/SSE/生命周期）与 M5 真实 LLM 接入已落地并完成验证。MVP / v1 是当前已实现基线；Phase 2 目标契约已批准，第二轮首批开发范围为 Gate 0 Trace、Provider/Model Profile、受限 verifier、公开 Git 工作区来源（M9）与 UI-0/UI-1。批准目标不等于代码已经支持。
+M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace、M4 平台闭环（调度/API/SSE/生命周期）与 M5 真实 LLM 接入已落地并完成验证。MVP / v1 是当前已实现基线；Phase 2 目标契约已批准，第二轮首批开发范围为 Gate 0 Trace、Provider/Model Profile、Responses Transport（M7R）、供应商侧工具协议纠偏（M7.5）、受限 verifier、公开 Git 工作区来源（M9）、任务执行会话（M10）、Agent Capability Core（M11）与 UI-0/UI-1。批准目标不等于代码已经支持。
 
 - 当前 Active 产品规格：[spec.md](./spec.md)（MVP / v1）。
 - 当前 Active 技术设计：[docs/design.md](./docs/design.md)（MVP / v1）。
@@ -22,7 +22,7 @@ M0 基盘、M1 Agent Core、M2 Docker 沙箱、M3 Workspace、M4 平台闭环（
 - 可审计证据矩阵：[docs/phase2-evidence-matrix.md](./docs/phase2-evidence-matrix.md)，属于设计依据，不是规范性契约。`campaign/` 中的原始模型结果是本地材料且不随仓库分发；开发门禁不得只依赖该目录。
 - Desktop-0 Webtop 真实 Docker 准入实验：[docs/desktop0-webtop-experiment-2026-07-28.md](./docs/desktop0-webtop-experiment-2026-07-28.md)，记录功能基线、生产 gate 失败与资源数据。
 
-Phase 2 条款按 `docs/spec-phase2.md` §0 区分 Build now、Gated、Experimental 和 Deferred。只有通过对应实现 gate 的能力才能在本 README 标记 available；Browser/Desktop 目前仍是 gated，持久化、planning、steering、HITL 和多租户不在首批。
+Phase 2 条款按 `docs/spec-phase2.md` §0 区分 Build now、Gated、Experimental 和 Deferred。只有通过对应实现 gate 的能力才能在本 README 标记 available；M10 仅包含单部署任务会话持久化/投影和有限重启语义，PostgreSQL 专用队列、独立 Worker、lease/fencing、Browser/Desktop、planning、steering、HITL 和多租户不在首批。
 
 ## 仓库结构
 
@@ -93,11 +93,13 @@ Copy-Item .env.example .env
 uv run --env-file .env pytest tests/e2e -q
 ```
 
-`.env` 已被 `.gitignore` 排除。OpenRouter 和 Groq 使用 OpenAI Chat
-Completions 兼容根地址（分别为 `https://openrouter.ai/api/v1` 与
-`https://api.groq.com/openai/v1`），不要把 `/responses` 路径填入
-`XIRANG_LLM_BASE_URL`。真实 API Key 不应提交、写入日志或发到协作消息中。
+`.env` 已被 `.gitignore` 排除。当前已实现的 adapter 仍使用 OpenAI Chat
+Completions；OpenRouter 和 Groq 的兼容根地址分别为
+`https://openrouter.ai/api/v1` 与 `https://api.groq.com/openai/v1`，不要把
+`/responses` 路径填入 `XIRANG_LLM_BASE_URL`。M7R 是尚待实现和验收的
+Phase 2 目标；通过对应 gate 前不得把 Responses 标记 available。真实 API Key
+不应提交、写入日志或发到协作消息中。
 
 ## 后续方向
 
-第二轮开发按 `docs/implementation-plan-v2.md` 的 M6 Trace、M7 Provider/Model Profile、M8 Verifier、M9 Git Workspace Source 与 UI-0/UI-1 推进；可靠性与调度仍在 roadmap，Browser/Desktop 仍等待独立安全 gate。当前可运行行为仍以 `spec.md` / `docs/design.md` 为准；Phase 2 能力只有在实现并通过对应 gate 后才能在本 README 标记 available。
+第二轮开发按 `docs/implementation-plan-v2.md` 的 M6 Trace、M7 Provider/Model Profile、M7R Responses Transport、M7.5 Protocol Correction、M8 Verifier、M9 Git Workspace Source、M10 Task Execution Session、M11 Agent Capability Core 与 UI-0/UI-1 推进；复杂分布式调度仍在 roadmap，Browser/Desktop 仍等待独立安全 gate。当前可运行行为仍以 `spec.md` / `docs/design.md` 为准；Phase 2 能力只有在实现并通过对应 gate 后才能在本 README 标记 available。

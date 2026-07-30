@@ -25,6 +25,23 @@ class LLMResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderProfileProjection:
+    """活动 provider/model profile 的公开投影（Phase 2 P-PROVIDER）。
+
+    只公开稳定 profile ID、模型名、准入状态与准入证据版本；不含 API Key、
+    Header 或 base URL。准入结论绑定证据日期与轨迹版本，不表示永久能力。
+    """
+
+    profile_id: str
+    model: str | None
+    admission: str
+    verified_scenarios: tuple[str, ...]
+    evidence_date: str | None
+    evidence_harness_version: str | None
+    evidence_tool_schema_version: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class TaskSnapshot:
     """任务快照，字段对应 D2 任务查询响应。"""
 
@@ -43,6 +60,9 @@ class TaskSnapshot:
     termination_pending: bool = False
     # 版本化轨迹元数据（Phase 2 P-GATE0-1）；旧 snapshot 缺失时为 None。
     run_metadata: RunMetadata | None = None
+    # 活动 provider/model profile 的准入投影（Phase 2 P-PROVIDER）；
+    # 旧 snapshot 与无 Runner 的排队/准备失败快照缺失时为 None。
+    provider_profile: ProviderProfileProjection | None = None
 
 
 @runtime_checkable

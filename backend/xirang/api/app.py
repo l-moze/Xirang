@@ -150,13 +150,20 @@ def build_default_app() -> FastAPI:
 
     from xirang.config import load_config
     from xirang.llm.adapter import OpenAIChatAdapter
+    from xirang.llm.profiles import resolve_active_profile
     from xirang.sandbox.backend import DockerSandboxBackend
 
     config = load_config()
     if not config.llm_model or not config.llm_api_key:
         raise RuntimeError("缺少 LLM 配置：请设置 XIRANG_LLM_MODEL 与 XIRANG_LLM_API_KEY 环境变量")
+    # M7 P-PROVIDER：组合根从启动配置解析唯一活动 provider/model profile 并注入
+    # 全部 Worker（经 config + adapter）；registry 只描述能力与准入，不做路由或
+    # 自动降级，`POST /tasks` 也不接受逐任务选模字段。
+    active_profile = resolve_active_profile(
+        provider_profile_id=config.llm_provider_profile_id, model=config.llm_model
+    )
     # 单适配器实例在任务间共享（AsyncOpenAI 客户端线程安全、无任务状态）。
-    adapter = OpenAIChatAdapter(config)
+    adapter = OpenAIChatAdapter(config, profile=active_profile.provider)
 
     def _llm(task_id: str) -> LLMAdapter:
         return adapter

@@ -31,7 +31,7 @@ from xirang.contracts.events import (
     TaskTerminalPayload,
     ToolObservationPayload,
 )
-from xirang.contracts.exceptions import SandboxError, XirangError
+from xirang.contracts.exceptions import SandboxError, ToolProtocolRejection, XirangError
 from xirang.contracts.ports import (
     EventSink,
     LLMAdapter,
@@ -42,6 +42,7 @@ from xirang.contracts.ports import (
     WorkspaceStore,
 )
 from xirang.contracts.status import ObservationStatus, TaskStatus, TerminationReason
+from xirang.llm.profiles import resolve_active_profile
 from xirang.tools.dispatcher import (
     BashAction,
     FinishAction,
@@ -59,6 +60,16 @@ _CORRECTIVE_MESSAGE = (
     "Your last response contained no tool call. Plain text never completes "
     "the task. Respond with exactly one tool call: `bash` to act, or "
     "`finish` to submit the final result."
+)
+
+# 供应商在请求进入平台前拒绝工具调用时的纠偏文案（P-RUNTIME-3）。该轮没有
+# assistant 消息、没有 tool call，因此只注入一条有界 user 纠偏消息。
+_TOOL_PROTOCOL_CORRECTIVE_MESSAGE = (
+    "The model provider rejected your last tool call before it reached the "
+    "platform, so no tool ran and no result exists. Emit exactly one tool call "
+    "through the structured tool_calls protocol, with the tool name exactly "
+    "`bash` or `finish`. Never write a tool call as plain text, as an "
+    "XML-like tag, or under any other tool name. Provider rejection detail:"
 )
 
 # finish 未配置 verifier 时的接受 Observation 内容（P-GATE0-1）。
@@ -141,13 +152,21 @@ class AgentRunner:
         self._pending: CleanupPending | None = None
         self._precancelled = False
         # 版本化轨迹元数据（P-GATE0-1/3）：只含版本标识，不含 base URL 或凭据。
+        # 活动 provider/model profile 由启动配置解析（M7 P-PROVIDER）：每个控制面
+        # 进程只有一个活动 profile，任务只读取其准入信息，不逐任务选模。
+        active_profile = resolve_active_profile(
+            provider_profile_id=config.llm_provider_profile_id, model=config.llm_model
+        )
         self._run_metadata = RunMetadata(
             harness_version=HARNESS_VERSION,
             system_prompt_version=SYSTEM_PROMPT_VERSION,
             tool_schema_version=TOOL_SCHEMA_VERSION,
-            provider_profile_id=None,
+            provider_profile_id=active_profile.provider.profile_id,
             model=config.llm_model or None,
         )
+        # 准入投影：准入状态与证据版本随任务记录，使 succeeded 不被解读为
+        # 模型永久达标（spec-phase2 §6）。
+        self._provider_profile = active_profile.to_projection()
 
     async def cancel(self) -> bool:
         """请求取消；接受时记录取消事件并请求停止沙箱执行。
@@ -213,6 +232,8 @@ class AgentRunner:
         budget = self._budget
         dead_loop = DeadLoopDetector(self._config.dead_loop_threshold)
         transactions: list[Transaction] = []
+        # 供应商侧工具协议拒绝的纠偏计数（任务级总量，P-RUNTIME-3）。
+        protocol_corrections = 0
 
         while True:
             if state.cancel_requested:
@@ -225,7 +246,31 @@ class AgentRunner:
             messages = self._context.build(
                 SYSTEM_PROMPT, task_text, budget.remaining_summary(), transactions
             )
-            result = await self._complete_with_cancel(messages)
+            try:
+                result = await self._complete_with_cancel(messages)
+            except ToolProtocolRejection as rejection:
+                # 供应商在请求进入平台前拒绝了工具调用：没有 assistant 消息、没有
+                # tool call，也没有 usage。复用 Gate 0 的“无 tool call 纠偏事件”
+                # 槽位（两个 ID 均为 null、不生成 Observation），把结构化拒绝原因
+                # 回喂模型；取消优先，上限耗尽按既有 llm_error 收口。
+                if state.cancel_requested:
+                    return await self._terminal_cancelled()
+                if protocol_corrections >= self._config.tool_protocol_max_corrections:
+                    raise
+                protocol_corrections += 1
+                detail = self._project_rejection(rejection)
+                await self._emit_action("none", detail, None, None)
+                transactions.append(
+                    Transaction(
+                        messages=[
+                            {
+                                "role": "user",
+                                "content": f"{_TOOL_PROTOCOL_CORRECTIVE_MESSAGE}\n{detail}",
+                            }
+                        ]
+                    )
+                )
+                continue
             if result is None:
                 return await self._terminal_cancelled()
             budget.record_llm_usage(result.prompt_tokens, result.completion_tokens)
@@ -361,6 +406,21 @@ class AgentRunner:
             await self._emit_action(
                 "bash", action.raw_arguments, action.tool_call_id, action.provider_tool_call_id
             )
+            if state.cancel_requested:
+                # Action 记录与工具启动之间仍可能收到取消。取消优先，禁止再启动命令；
+                # 已记录的 Action 以同平台 ID 的 cancelled Observation 闭合。
+                await self._emit_observation(
+                    Observation(
+                        tool_call_id=action.tool_call_id,
+                        status=ObservationStatus.CANCELLED,
+                        exit_code=None,
+                        stdout="",
+                        stderr="",
+                        truncated=False,
+                        duration_ms=0,
+                    )
+                )
+                return await self._terminal_cancelled()
             blocked = budget.check_before_tool_call()
             if blocked is not None:
                 # LLM 已产生合法 bash；即使任务预算阻止执行，也要记录同 ID 的
@@ -398,6 +458,15 @@ class AgentRunner:
                 return await self._terminal(
                     TaskStatus.LIMIT_EXCEEDED, TerminationReason.DEAD_LOOP, None, None
                 )
+
+    def _project_rejection(self, rejection: ToolProtocolRejection) -> str:
+        """把供应商拒绝详情投影为有界纠偏文本（不含凭据，不含无界回显输出）。"""
+        parts = [f"code: {rejection.provider_code}"]
+        if rejection.provider_message:
+            parts.append(f"reason: {rejection.provider_message}")
+        if rejection.failed_generation:
+            parts.append(f"rejected_output: {rejection.failed_generation}")
+        return "\n".join(parts)[: self._config.observation_projection_max_chars]
 
     async def _complete_with_cancel(self, messages: list[dict[str, object]]) -> LLMResult | None:
         """等待 LLM 时同步观察取消，避免慢供应商请求拖住任务收口。"""
@@ -795,5 +864,6 @@ class AgentRunner:
                 last_event_id=self._last_event_id,
                 termination_pending=termination_pending,
                 run_metadata=self._run_metadata,
+                provider_profile=self._provider_profile,
             )
         )

@@ -18,13 +18,14 @@ from tests.fixtures.fake_llm import response as llm_response
 from tests.fixtures.fake_runtime import FakeWorkspaceStore
 from tests.fixtures.fake_sandbox import BlockUntilStop, FakeSandboxBackend, ok_observation
 from tests.unit.harness import Harness, make_harness
-from xirang.agent.loop import AgentRunResult, CleanupPending
+from xirang.agent.loop import AgentRunner, AgentRunResult, CleanupPending
 from xirang.agent.state import TaskState
 from xirang.contracts.events import AgentActionPayload, EventType, ToolObservationPayload
 from xirang.contracts.exceptions import (
     LLMError,
     ProviderProtocolError,
     SandboxError,
+    ToolProtocolRejection,
     WorkspaceError,
 )
 from xirang.contracts.ports import LLMResult
@@ -264,6 +265,48 @@ class TestGate0Trace:
         assert obs[0].status is ObservationStatus.ERROR
         assert "time_budget" in obs[0].content
 
+    async def test_cancel_after_bash_action_does_not_start_tool(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        action_emitted = asyncio.Event()
+        release_action = asyncio.Event()
+        harness = make_harness([bash_response("echo must-not-run", call_id="cancel-race")])
+        original_emit_action = harness.runner._emit_action
+
+        async def gated_emit_action(
+            tool: str,
+            raw_arguments: str,
+            tool_call_id: str | None,
+            provider_tool_call_id: str | None,
+        ) -> None:
+            await original_emit_action(tool, raw_arguments, tool_call_id, provider_tool_call_id)
+            if tool == "bash":
+                action_emitted.set()
+                await release_action.wait()
+
+        monkeypatch.setattr(harness.runner, "_emit_action", gated_emit_action)
+        run_task = asyncio.create_task(harness.run())
+        await action_emitted.wait()
+
+        assert await harness.runner.cancel() is True
+        release_action.set()
+        result = await run_task
+
+        assert result.status is TaskStatus.CANCELLED
+        assert result.termination_reason is TerminationReason.CANCELLED_BY_USER
+        assert harness.sandbox.exec_log == []
+        actions = action_events(harness)
+        obs = observation_events(harness)
+        assert [a.tool_call_id for a in actions] == ["tc_1"]
+        assert [o.tool_call_id for o in obs] == ["tc_1"]
+        assert obs[0].status is ObservationStatus.CANCELLED
+        event_types = [event.type for event in harness.sink.events]
+        assert (
+            event_types.index(EventType.AGENT_ACTION)
+            < event_types.index(EventType.TASK_CANCELLING)
+            < event_types.index(EventType.TOOL_OBSERVATION)
+        )
+
     async def test_no_tool_call_has_null_ids_and_no_observation(self) -> None:
         harness = make_harness([text_response("thinking..."), finish_response("ok")])
         await harness.run()
@@ -371,9 +414,125 @@ class TestGate0Trace:
         assert meta.harness_version
         assert meta.system_prompt_version
         assert meta.tool_schema_version
-        # provider_profile_id / model 在 M6 未接入 M7 时为 None，占位可空。
         assert not hasattr(meta, "base_url")
         assert not hasattr(meta, "api_key")
+
+    async def test_active_provider_profile_recorded_on_snapshot(self) -> None:
+        # M7 P-PROVIDER：活动 profile 进入 run_metadata.provider_profile_id，
+        # 准入状态与证据版本进入同一快照的 provider_profile 投影。
+        harness = make_harness(
+            [finish_response("done")],
+            llm_provider_profile_id="bailian",
+            llm_model="qwen3.7-flash",
+        )
+        await harness.run()
+        snapshot = await harness.store.get(harness.task_id)
+        assert snapshot is not None and snapshot.run_metadata is not None
+        assert snapshot.run_metadata.provider_profile_id == "bailian"
+        assert snapshot.run_metadata.model == "qwen3.7-flash"
+        profile = snapshot.provider_profile
+        assert profile is not None
+        assert profile.profile_id == snapshot.run_metadata.provider_profile_id
+        assert profile.model == "qwen3.7-flash"
+        assert profile.admission == "verified_baseline"
+        assert profile.evidence_date == "2026-07-26"
+        assert profile.verified_scenarios
+
+    async def test_unknown_model_recorded_as_experimental(self) -> None:
+        harness = make_harness([finish_response("done")], llm_model="mystery-model")
+        await harness.run()
+        snapshot = await harness.store.get(harness.task_id)
+        assert snapshot is not None and snapshot.provider_profile is not None
+        assert snapshot.provider_profile.admission == "experimental"
+        assert snapshot.provider_profile.verified_scenarios == ()
+        assert snapshot.provider_profile.evidence_date is None
+
+
+class TestToolProtocolCorrection:
+    """M7.5：供应商侧工具协议拒绝进入有界纠偏，而不是直接终止任务。"""
+
+    @staticmethod
+    def _rejection(generation: str = '<function=bash {"command": "ls"}>') -> ToolProtocolRejection:
+        return ToolProtocolRejection(
+            "tool_protocol: Error code: 400 - tool_use_failed",
+            provider_code="tool_use_failed",
+            provider_message="Tool call validation failed",
+            failed_generation=generation,
+        )
+
+    async def test_rejection_then_success(self) -> None:
+        harness = make_harness([self._rejection(), finish_response("done")])
+        result = await harness.run()
+        assert result.status is TaskStatus.SUCCEEDED
+        assert harness.llm.call_count == 2
+
+    async def test_corrective_message_carries_provider_reason(self) -> None:
+        harness = make_harness([self._rejection(), finish_response("done")])
+        await harness.run()
+        corrective = [m for m in harness.llm.calls[-1] if m["role"] == "user"][-1]
+        content = str(corrective["content"])
+        assert "tool_use_failed" in content
+        assert "<function=bash" in content
+        # 不伪造 assistant 消息：被拒绝的那一轮没有任何 assistant 内容进入上下文。
+        assert all(m["role"] != "assistant" for m in harness.llm.calls[-1])
+
+    async def test_corrective_detail_is_bounded(self) -> None:
+        harness = make_harness(
+            [self._rejection("y" * 50_000), finish_response("done")],
+            observation_projection_max_chars=200,
+        )
+        await harness.run()
+        corrective = [m for m in harness.llm.calls[-1] if m["role"] == "user"][-1]
+        assert str(corrective["content"]).count("y") <= 200
+
+    async def test_correction_event_has_null_ids_and_no_observation(self) -> None:
+        harness = make_harness([self._rejection(), finish_response("done")])
+        await harness.run()
+        rejected = [a for a in action_events(harness) if a.tool == "none"]
+        assert len(rejected) == 1
+        assert rejected[0].tool_call_id is None
+        assert rejected[0].provider_tool_call_id is None
+        # 该轮没有 tool call：唯一 Observation 来自 finish。
+        assert [o.content for o in observation_events(harness)] == ["finish_accepted"]
+
+    async def test_cap_exhausted_keeps_llm_error_closure(self) -> None:
+        harness = make_harness(
+            [self._rejection(), self._rejection(), self._rejection()],
+            tool_protocol_max_corrections=2,
+        )
+        result = await harness.run()
+        assert result.status is TaskStatus.FAILED
+        assert result.termination_reason is TerminationReason.LLM_ERROR
+        assert harness.llm.call_count == 3  # 首次 + 2 次纠偏
+
+    async def test_zero_cap_preserves_pre_m7_5_behaviour(self) -> None:
+        harness = make_harness([self._rejection()], tool_protocol_max_corrections=0)
+        result = await harness.run()
+        assert result.termination_reason is TerminationReason.LLM_ERROR
+        assert harness.llm.call_count == 1
+
+    async def test_cancel_wins_over_correction(self) -> None:
+        # 取消与供应商拒绝同时到达：取消优先，不再发起纠偏调用。
+        rejection = self._rejection()
+
+        class _RejectAfterCancel:
+            def __init__(self) -> None:
+                self.runner: AgentRunner | None = None
+                self.call_count = 0
+
+            async def complete(self, messages: object, tools: object) -> LLMResult:
+                self.call_count += 1
+                assert self.runner is not None
+                await self.runner.cancel()
+                raise rejection
+
+        adapter = _RejectAfterCancel()
+        harness = make_harness([], llm=adapter)  # type: ignore[arg-type]
+        adapter.runner = harness.runner
+        result = await harness.run()
+        assert result.status is TaskStatus.CANCELLED
+        assert result.termination_reason is TerminationReason.CANCELLED_BY_USER
+        assert adapter.call_count == 1
 
 
 class TestErrors:

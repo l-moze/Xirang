@@ -194,6 +194,7 @@ class TestExceptions:
             contracts.WorkspaceError: TerminationReason.WORKSPACE_ERROR,
             contracts.SandboxError: TerminationReason.SANDBOX_ERROR,
             contracts.LLMError: TerminationReason.LLM_ERROR,
+            contracts.ToolProtocolRejection: TerminationReason.LLM_ERROR,
             contracts.ProviderProtocolError: TerminationReason.PROVIDER_PROTOCOL_ERROR,
             contracts.CleanupError: TerminationReason.CLEANUP_ERROR,
             contracts.InternalError: TerminationReason.INTERNAL_ERROR,
@@ -201,6 +202,19 @@ class TestExceptions:
         for exc, reason in mapping.items():
             assert issubclass(exc, contracts.XirangError)
             assert exc.termination_reason is reason
+
+    def test_tool_protocol_rejection_is_llm_error_subclass(self) -> None:
+        # M7.5：新异常必须落在既有 LLMError 之下，不新增公开状态或终止原因，
+        # 旧的 `except LLMError` 收口路径行为不变。
+        assert issubclass(contracts.ToolProtocolRejection, contracts.LLMError)
+        rejection = contracts.ToolProtocolRejection(
+            "tool_protocol: rejected",
+            provider_code="tool_use_failed",
+            provider_message="Tool call validation failed",
+            failed_generation="<function=bash ...>",
+        )
+        assert rejection.provider_code == "tool_use_failed"
+        assert rejection.termination_reason is TerminationReason.LLM_ERROR
 
 
 class TestPorts:

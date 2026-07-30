@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from xirang.config import XirangConfig
 from xirang.contracts.events import Event
 from xirang.contracts.exceptions import WorkspaceError
-from xirang.contracts.ports import TaskSnapshot
+from xirang.contracts.ports import ProviderProfileProjection, TaskSnapshot
 from xirang.contracts.workspace_source import (
     GitWorkspaceSource,
     WorkspaceSourceError,
@@ -71,7 +71,20 @@ def snapshot_to_dict(snapshot: TaskSnapshot) -> dict[str, Any]:
         "run_metadata": (
             dataclasses.asdict(snapshot.run_metadata) if snapshot.run_metadata is not None else None
         ),
+        # 活动 provider/model profile 的准入投影（P-PROVIDER）；旧 snapshot 缺失时
+        # 为 null。只含 profile ID、model、准入与证据版本，不含 key / base URL。
+        "provider_profile": _provider_profile_to_dict(snapshot.provider_profile),
     }
+
+
+def _provider_profile_to_dict(
+    projection: ProviderProfileProjection | None,
+) -> dict[str, Any] | None:
+    if projection is None:
+        return None
+    data = dataclasses.asdict(projection)
+    data["verified_scenarios"] = list(projection.verified_scenarios)
+    return data
 
 
 def _jsonable(value: Any) -> Any:

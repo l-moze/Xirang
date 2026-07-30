@@ -31,13 +31,24 @@ class XirangConfig:
     llm_api_key: str = ""
     llm_base_url: str = ""
     llm_call_timeout_seconds: int = 120
+    # 部署级重试上限：只能收紧活动 ProviderProfile 的按类别策略，不能放宽
+    # （Phase 2 P-PROVIDER）。
     llm_max_retries: int = 3
     llm_retry_base_delay_seconds: float = 1.0
     # 能力开关：第三方兼容端点可能不支持这些参数；显式配置决定是否发送，
-    # 不在运行时静默吞掉参数错误（D5）。
+    # 不在运行时静默吞掉参数错误（D5）。默认值来自活动 ProviderProfile，
+    # 环境变量可显式覆盖（P-PROVIDER）。
     llm_send_strict: bool = True
     llm_send_parallel_tool_calls: bool = True
     llm_send_store: bool = False
+    # P-PROVIDER：每个控制面进程只解析一个活动 provider profile；模型名仍由
+    # llm_model 提供，registry 不做逐任务选模或路由。默认值与
+    # xirang.llm.profiles.DEFAULT_PROVIDER_PROFILE_ID 一致（有同步测试）。
+    llm_provider_profile_id: str = "openai-compat"
+    # P-RUNTIME-3：供应商侧工具协议拒绝（如 400 tool_use_failed）的独立纠偏上限。
+    # 被拒请求不返回 usage、迭代计数不递增，因此迭代/token 预算无法约束该循环；
+    # 墙钟预算与取消优先继续生效，上限耗尽按既有 llm_error 收口。
+    tool_protocol_max_corrections: int = 2
 
     # D7 工作区
     workspace_zip_max_bytes: int = 20 * MIB
@@ -90,9 +101,14 @@ class XirangConfig:
 def load_config() -> XirangConfig:
     """加载配置：LLM 凭据从环境读取，其余用已确定的默认值（D5）。
 
-    凭据只存在于控制面进程环境，不写入代码或日志（D8/D10）。
+    凭据只存在于控制面进程环境，不写入代码或日志（D8/D10）。活动
+    provider profile 由 `XIRANG_LLM_PROVIDER_PROFILE` 选择：未注册 ID 直接失败
+    关闭，不静默回退默认 profile（P-PROVIDER）。
     """
     import os
+
+    # 延迟导入避免 config（最内层）对 llm 包的静态依赖，与 validate_startup 一致。
+    from xirang.llm.profiles import DEFAULT_PROVIDER_PROFILE_ID, get_provider_profile
 
     def _bool(name: str, default: bool) -> bool:
         raw = os.environ.get(name)
@@ -105,13 +121,20 @@ def load_config() -> XirangConfig:
             return False
         raise ValueError(f"{name} must be a boolean value")
 
+    selected = os.environ.get("XIRANG_LLM_PROVIDER_PROFILE", "").strip()
+    profile = get_provider_profile(selected or DEFAULT_PROVIDER_PROFILE_ID)
+
     return XirangConfig(
         llm_model=os.environ.get("XIRANG_LLM_MODEL", ""),
-        llm_api_key=os.environ.get("XIRANG_LLM_API_KEY", ""),
-        llm_base_url=os.environ.get("XIRANG_LLM_BASE_URL", ""),
-        llm_send_strict=_bool("XIRANG_LLM_SEND_STRICT", True),
-        llm_send_parallel_tool_calls=_bool("XIRANG_LLM_SEND_PARALLEL_TOOL_CALLS", True),
-        llm_send_store=_bool("XIRANG_LLM_SEND_STORE", False),
+        # 鉴权与端点地址按 profile 声明的环境变量引用读取，值不进入 profile。
+        llm_api_key=os.environ.get(profile.api_key_env, ""),
+        llm_base_url=os.environ.get(profile.base_url_env, ""),
+        llm_provider_profile_id=profile.profile_id,
+        llm_send_strict=_bool("XIRANG_LLM_SEND_STRICT", profile.send_strict),
+        llm_send_parallel_tool_calls=_bool(
+            "XIRANG_LLM_SEND_PARALLEL_TOOL_CALLS", profile.send_parallel_tool_calls
+        ),
+        llm_send_store=_bool("XIRANG_LLM_SEND_STORE", profile.send_store),
     )
 
 

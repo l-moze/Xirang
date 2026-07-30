@@ -3,8 +3,12 @@
 - `openai.AsyncOpenAI` + `chat.completions.create`；默认 n=1；
   parallel_tool_calls / store / strict 由能力开关显式决定是否发送。
 - 每次调用必须返回 usage；缺失以 provider_protocol_error 失败（无法兑现
-  Token 预算语义）。
-- 429/5xx/连接中断有限指数退避；认证/请求格式错误不重试直接平台错误收口。
+  Token 预算语义）。usage 不做 profile 开关，避免绕过预算不变量。
+- 重试按活动 `ProviderProfile` 的按类别策略执行（Phase 2 P-PROVIDER）：
+  429/5xx/连接中断有限指数退避；认证、被供应商拒绝的请求/工具协议与本地
+  schema 错误不重试，直接按平台错误收口。
+- 能力开关（strict / parallel_tool_calls / store）的默认值来自 profile 并可经
+  环境变量显式覆盖后进入 config；`tool_choice` 与重试策略直接取自 profile。
 - 无论端点是否声明 strict，均由 AgentRunner/ToolDispatcher 本地再做 JSON
   解析 + Schema + 业务校验，本适配器只负责协议与 usage。
 """
@@ -20,20 +24,29 @@ from xirang.config import XirangConfig
 from xirang.contracts.exceptions import ProviderProtocolError
 from xirang.contracts.ports import LLMResult
 from xirang.llm.capabilities import apply_capabilities, strip_strict_from_tools
+from xirang.llm.profiles import ProviderProfile, get_provider_profile
 from xirang.llm.retry import classify, with_retry
 
 
 class OpenAIChatAdapter:
-    """调用 chat.completions.create；本地强制 usage 校验与有限重试（D5）。"""
+    """调用 chat.completions.create；本地强制 usage 校验与按 profile 有限重试。"""
 
-    def __init__(self, config: XirangConfig, *, client: AsyncOpenAI | None = None) -> None:
+    def __init__(
+        self,
+        config: XirangConfig,
+        *,
+        client: AsyncOpenAI | None = None,
+        profile: ProviderProfile | None = None,
+    ) -> None:
         self._config = config
         self._model = config.llm_model
+        # 组合根可直接注入已解析的活动 profile；否则按启动配置查表（未注册即失败）。
+        self._profile = profile or get_provider_profile(config.llm_provider_profile_id)
         self._client = client or AsyncOpenAI(
             api_key=config.llm_api_key,
             base_url=config.llm_base_url or None,
             timeout=config.llm_call_timeout_seconds,
-            max_retries=0,  # 重试由本适配器按 D5 分类控制，不用 SDK 内置重试
+            max_retries=0,  # 重试由本适配器按 profile 分类控制，不用 SDK 内置重试
         )
 
     async def complete(
@@ -48,7 +61,7 @@ class OpenAIChatAdapter:
                 # 每轮至多一个行动（D6）；零工具调用由 AgentRunner 按规则 4 纠偏，
                 # 因此用 auto 而非 required，保留该一等路径与端点兼容性。
                 "tools": strip_strict_from_tools(tools, self._config.llm_send_strict),
-                "tool_choice": "auto",
+                "tool_choice": self._profile.tool_choice,
                 "n": 1,
             },
             self._config,
@@ -60,6 +73,7 @@ class OpenAIChatAdapter:
         try:
             completion = await with_retry(
                 _call,
+                policy=self._profile.retry,
                 max_retries=self._config.llm_max_retries,
                 base_delay=self._config.llm_retry_base_delay_seconds,
             )
