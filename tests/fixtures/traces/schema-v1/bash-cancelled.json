@@ -1,0 +1,61 @@
+{
+  "schema_version": "v1",
+  "task_id": "trace-bash-cancelled",
+  "run_metadata": {
+    "harness_version": "1.0.0",
+    "system_prompt_version": "1.1.0",
+    "tool_schema_version": "1.0.0",
+    "provider_profile_id": null,
+    "model": "fixture-model"
+  },
+  "events": [
+    {
+      "event_id": 1,
+      "type": "task.started",
+      "payload": {}
+    },
+    {
+      "event_id": 2,
+      "type": "budget.updated",
+      "payload": {"iterations": 1, "prompt_tokens": 10, "completion_tokens": 5, "elapsed_ms": 12}
+    },
+    {
+      "event_id": 3,
+      "type": "agent.action",
+      "payload": {
+        "iteration": 1,
+        "tool": "bash",
+        "arguments": "{\"command\": \"echo must-not-run\"}",
+        "tool_call_id": "tc_1",
+        "provider_tool_call_id": "call_cancel"
+      }
+    },
+    {
+      "event_id": 4,
+      "type": "task.cancelling",
+      "payload": {}
+    },
+    {
+      "event_id": 5,
+      "type": "tool.observation",
+      "payload": {
+        "tool_call_id": "tc_1",
+        "status": "cancelled",
+        "exit_code": null,
+        "truncated": false,
+        "content": "status: cancelled\nexit_code: None\nstdout:\nstderr:\n"
+      }
+    },
+    {
+      "event_id": 6,
+      "type": "task.terminal",
+      "payload": {
+        "status": "cancelled",
+        "termination_reason": "cancelled_by_user",
+        "final_message": null,
+        "usage": {"iterations": 1, "prompt_tokens": 10, "completion_tokens": 5, "elapsed_ms": 13},
+        "artifact_available": false
+      }
+    }
+  ]
+}

@@ -27,11 +27,12 @@
 
 ## schema-v1 轨迹
 
-`schema-v1/` 覆盖四条最小轨迹：
+`schema-v1/` 覆盖五条最小轨迹：
 
 | 文件 | 轨迹 | 要点 |
 |---|---|---|
 | `bash.json` | bash → finish | bash 与 finish 各有一个同平台 ID 的 Observation |
+| `bash-cancelled.json` | bash Action → cancel → cancelled Observation | 用运行时真实可产生的非相邻事件证明配对不依赖相邻 `event_id` |
 | `invalid.json` | 非法工具调用 → finish | 无效候选获得平台 ID 与错误 Observation，不进入沙箱 |
 | `finish.json` | 直接 finish | finish 产生 `finish_accepted` Observation |
 | `no-tool-call.json` | 纯文本 → finish | 纯文本纠偏事件两个 ID 均为 null、无 Observation |

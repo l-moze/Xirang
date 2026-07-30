@@ -90,7 +90,7 @@ class TestTraceFixture:
 
     def test_fixture_proves_pairing_does_not_require_adjacency(self, path: Path) -> None:
         events = _load(path)["events"]
-        if path.name != "bash.json":
+        if path.name != "bash-cancelled.json":
             return
         bash_action_index = next(
             index

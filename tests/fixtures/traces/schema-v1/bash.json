@@ -32,11 +32,6 @@
     },
     {
       "event_id": 4,
-      "type": "budget.updated",
-      "payload": {"iterations": 1, "prompt_tokens": 10, "completion_tokens": 5, "elapsed_ms": 13}
-    },
-    {
-      "event_id": 5,
       "type": "tool.observation",
       "payload": {
         "tool_call_id": "tc_1",
@@ -47,12 +42,12 @@
       }
     },
     {
-      "event_id": 6,
+      "event_id": 5,
       "type": "budget.updated",
       "payload": {"iterations": 2, "prompt_tokens": 22, "completion_tokens": 9, "elapsed_ms": 25}
     },
     {
-      "event_id": 7,
+      "event_id": 6,
       "type": "agent.action",
       "payload": {
         "iteration": 2,
@@ -63,7 +58,7 @@
       }
     },
     {
-      "event_id": 8,
+      "event_id": 7,
       "type": "tool.observation",
       "payload": {
         "tool_call_id": "tc_2",
@@ -74,7 +69,7 @@
       }
     },
     {
-      "event_id": 9,
+      "event_id": 8,
       "type": "task.terminal",
       "payload": {
         "status": "succeeded",
