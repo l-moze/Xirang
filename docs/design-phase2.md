@@ -1,6 +1,6 @@
 # Xirang 技术设计（Phase 2 · 已批准目标契约）
 
-> **状态：Active Target / Approved for Implementation（2026-07-29）。**
+> **状态：Active Target / Approved for Implementation（2026-07-30）。**
 >
 > 本文件是 Phase 2 已批准目标行为的技术 SSOT。`docs/design.md` 继续记录已实现的 MVP / v1 技术基线；本文件不表示目标能力已经落地。分项开发状态和放行范围见 `docs/spec-phase2.md` §0。
 >
@@ -10,7 +10,7 @@
 >
 > 引用记法：MVP 契约用 `Dxx`，Phase 2 契约用 `Pxx`。
 >
-> **重写说明（第 2 轮修订）**：本文件已按真实实验证据（`campaign/REPORT.md`）重构。此前把 Phase 2 写成“前端 + planning/steering 扩展”的版本被推翻——真正的 Phase 2 承接的是 campaign 暴露的 Agent Runtime / LLM 兼容 / 完成判定 / 可靠性 / 沙箱扩展问题；planning/steering/HITL 降级为独立实验轨。
+> **重写说明（第 2 轮修订）**：本文件已按真实实验证据（`campaign/REPORT.md`）重构。此前把 Phase 2 写成“前端 + planning/steering 扩展”的版本被推翻——真正的 Phase 2 承接的是 campaign 暴露的 Agent Runtime / LLM 兼容 / 完成判定 / 可靠性 / 沙箱扩展问题。后续证据只放行 M11 的轻量 working plan 与 action 边界 steering；计划审批、抢占式/后台 steering 和 HITL 仍留在独立实验轨。
 
 ## P1 设计约束与兼容原则
 
@@ -18,7 +18,7 @@
 2. **不回退 MVP 契约**：Phase 2 新增以“在 MVP 契约上追加”为主；确需取代既有 D 条目时按 §0 逐项晋级并同步 `docs/design.md`，不修改既有枚举值语义使 MVP 客户端解析失效。
 3. **可观察性优先**：任何新能力先落到事件流成为可回放、可审计的事件，再谈 UI 与自动化。
 4. **安全不变量延续**：见 `docs/spec-phase2.md` §1 第 4 条。所有用户命令通道（steering、后续 approval）都是**不可信提案通道**，enforcement point 仍在 ToolDispatcher → SandboxBackend → Docker/OS。verifier 的反馈同样是不可信输入，不得提权。
-5. **分项状态**：Gate 0 Trace、Provider/Model Profile、受限 verifier、公开 Git 工作区来源（M9）、UI-0/UI-1 进入首批开发；M9 必须先通过 clone egress gate。Browser/Desktop 为已批准但 gated；steering、planning、HITL、上下文压缩和模型路由只允许实验。
+5. **分项状态**：Gate 0 Trace、Provider/Model Profile、**工具协议与 ACI A/B（M7.1，治本主线）**、Responses Transport（M7R）、供应商侧工具协议纠偏（M7.5，兜底）、任务执行会话（M10）、受限 verifier、公开 Git 工作区来源（M9）、Agent Capability Core（M11）、UI-0/UI-1 进入首批开发；M10 与 M8/M9/M11 共享任务阶段、事件和结果投影，不引入复杂分布式调度前置。M9 必须先通过 clone egress gate。**治本/兜底顺序**：M7.1 用同模型 A/B 定位并修正工具调用兼容性根因（prompt 表述、工具命名与 schema、provider 侧格式），是直接作用于真实成功率的主线；M7.5 只是在根因未能覆盖的供应商 400 拒绝上追加有界纠偏兜底，不得替代 M7.1 的治本地位。文件编辑接口（`read_file/edit_file`/受限 patch）改变默认 preset 仍是 M11 的 gated 实验，不在 M7.1 范围。Browser/Desktop 为已批准但 gated；LLM 摘要与检索、计划审批、抢占式/后台 steering 只允许实验；HITL、服务端 Responses 会话和模型路由继续留 roadmap。
 
 ---
 
@@ -273,7 +273,7 @@ API 错误表在 MVP D16 基础上增量增加：
 
 - 变更摘要（文件数、增删行数）、文件清单与 SHA-256、测试结果摘要。
 - 事件与快照复用 P-VERIFY 的截断约束：不把完整测试输出或潜在敏感文件内容无界写入事件。
-- 最终文件 manifest 与初始/候选变更摘要可复用 M8 的可信 snapshot/diff 原语，不依赖 Agent 可写 `.git`。完整文本 diff 还需要大小、二进制、敏感内容和读取 API 契约；逐行动 history、回退和跨重启 checkpoint 才依赖 Phase 2B。
+- 最终文件 manifest 与初始/候选变更摘要可复用 M8 的可信 snapshot/diff 原语，并由 M10 持久绑定到 Execution Session，不依赖 Agent 可写 `.git`。完整文本 diff 还需要大小、二进制、敏感内容和读取 API 契约；逐行动 history、回退和任意中间点 checkpoint 继续留 roadmap。
 - 敏感数据边界延续 P-SANDBOX：浏览器 profile、凭据、控制 token 不进入产物导出。
 
 **范围**：`verification` 进入 M8 首批；`workspace_source=git` 进入 M9 首批，但 M9-0 必须先关闭上述 clone egress gate；`environment`、完整文本 diff 与逐行动 history 不进入首批。
@@ -284,7 +284,7 @@ API 错误表在 MVP D16 基础上增量增加：
 
 **目标契约**：
 
-- **版本化轨迹**：每条任务轨迹记录 `system_prompt_version`、`harness_version`、`tool_schema_version`、`provider`、`model`、`provider_profile_id`，进入 matrix.json 与可查询快照，使 A/B 可归因（解决 REPORT §7quater “prompt 因果未拆分”）。
+- **版本化轨迹**：每条任务轨迹记录 `system_prompt_version`、`harness_version`、`tool_schema_version`、`provider`、`model`、`provider_profile_id`、`llm_transport`、`transport_schema_version`，进入 matrix.json 与可查询快照，使 A/B 可归因（解决 REPORT §7quater “prompt 因果未拆分”）。
 - **Gate 指标**（延续 `前沿技术深度调研-落实.md` §4.4）：客观正确率、终态唯一率、SSE 完整率、Action/Observation 按 ID 配对率、容器残留率、token（prompt/completion）、墙钟 P50/P95、重试次数、429 比例。
 - **Stage 2 准入门槛**（REPORT §11）：≥3 个多步代码任务，每候选模型 ≥5 次独立重复，客观正确率 ≥80%，终态唯一/SSE 完整/配对率 100%，最终容器残留 0，每个失败有可分类 termination reason。
 - **verifier 强化基线固化**：pytest 独立沙箱实跑 + 测试文件 SHA-256；TODO 按权威清单核对完整路径+文本+数量；并发逐任务唯一产物校验（REPORT §7quater）。旧的假阳性断言（子串匹配、同行匹配）不作为准入数字。
@@ -295,77 +295,232 @@ API 错误表在 MVP D16 基础上增量增加：
 
 对应 REPORT.md 最强证据集：模型/供应商工具调用兼容性差异（同平台下 20b/120b/llama/qwen 客观正确率 40%/0%/0%/达标）。这是当前最影响真实成功率的层，优先于任何前端或 planning。
 
-### P-RUNTIME-1 工具协议与 Agent-Computer Interface A/B
+### P-RUNTIME-1 工具协议与 Agent-Computer Interface A/B（M7.1，Approved / Build now，治本主线）
 
-**证据**：REPORT §5.1/§5bis/§7bis——`gpt-oss-20b` 幻觉 `apply_patch` heredoc 破坏 JSON（8/8 pytest 失败）；`gpt-oss-120b` 幻觉工具 `commentary`、畸形工具名 `name=finish`；`llama-3.3-70b` 输出 `<function=...>` 文本格式。system prompt 已从 1.0.0 升 1.1.0（明确工具名、禁 `apply_patch`），但**prompt 因果未用 A/B 拆分**。
+**证据**：REPORT §5.1/§5bis/§7bis——`gpt-oss-20b` 幻觉 `apply_patch` heredoc 破坏 JSON（8/8 pytest 失败）；`gpt-oss-120b` 幻觉工具 `commentary`、畸形工具名 `name=finish`；`llama-3.3-70b` 输出 `<function=...>` 文本格式。2026-07-30 五模型复测进一步定位：25 次重复中 13 次失败，13/13 全为供应商侧 400 工具协议拒绝（`docs/phase2-evidence-matrix.md` §3.1/§3.2）。system prompt 已从 1.0.0 升 1.1.0（明确工具名、禁 `apply_patch`），但 **prompt 因果未用 A/B 拆分**（§7 缺口“prompt 因果未拆分”“prompt 1.1 收益未单独证明”）。工具接口本身显著影响软件任务表现有 SWE-agent ACI 研究支撑（证据矩阵登记为多源，E-HARNESS-001）。
+
+**状态订正（本轮）**：本条此前标为 Experimental 且不进首批。但它是**唯一同时具备论文证据（SWE-agent ACI）与四模型真实实测双重指向的根因干预**，直接作用于当前最影响真实成功率的层。按“证据优先 + 先解决成功率”，本条提升为 **Approved / Build now**，作为 Phase 2A 的**治本主线（M7.1）**，排序先于 M7.5 供应商侧兜底纠偏。M7.5 只在 M7.1 无法覆盖的残余供应商 400 拒绝上追加有界纠偏，不替代本条。
+
+**范围界定**：M7.1 的 A/B 只允许改动“不改变平台安全、预算、终态和工具授权语义”的因子——system prompt 表述、工具命名与 schema、provider 侧请求格式。**文件编辑工具（`read_file/edit_file`/受限 patch）改变默认 preset 仍是 M11 的 gated 实验**（P-AGENT-CORE-6A），不在 M7.1 首批；M7.1 可复用 M11 的 `tool_preset_id + tool_schema_version` 冻结机制记录实验维度，但 M7.1 先落地的是 bash-only 内部的 prompt/命名/schema/格式 A/B。
 
 **设计对象（A/B，不预设结论）**：
 
 - system prompt 表述（工具用法、禁伪工具标记）；
-- 工具命名与 schema（是否提供受限 `patch`/文件编辑工具以匹配模型习惯，vs 坚持单 `bash`）；
+- 工具命名与 schema（比较 `bash-only` 与 `bash + read_file/edit_file` 或受限 `patch`；文件编辑候选必须带最近读取 digest、唯一旧内容匹配、workspace 路径和 symlink/越界保护——该候选归 M11 gated 实验执行，不在 M7.1 默认路径）；
 - provider 侧格式兼容（strict/tool_choice 组合对不同端点的接受度）。
 - 参考 SWE-agent ACI 研究：Agent-Computer Interface 本身显著影响软件任务表现（证据矩阵登记为多源）。
-- **方法**：同模型、同负载、只变一个因子，走 P-GATE0-3 版本化轨迹归因。不在无 A/B 数据时把任一 prompt/工具改动写成契约。
+- **方法**：同模型、同负载、只变一个因子，走 P-GATE0-3 版本化轨迹归因。首批只允许把经 A/B 证明有正向收益且不回退 verified baseline 正确率的因子写成默认；无 A/B 数据前不把任一 prompt/工具改动写成契约。
+- **交付门槛**：至少覆盖百炼 `qwen3.7-flash`（verified baseline）与 Groq 三实验模型；对每个改动因子给出 before/after 客观 verifier 正确率、供应商 400 协议拒绝率、tokens 与墙钟，按错误类别分开统计。收益为零的因子不写入默认，但必须如实记录。
 
 ### P-RUNTIME-2 完成判定接入
 
 P-VERIFY 在此落地为 runtime 行为：`finish` → 冻结候选 → verifier → （确定失败且未达上限）结构化反馈纠偏 → 收口。取消优先；预算耗尽按既有 `limit_exceeded` 收口；验证失败与验证基础设施错误按 P-VERIFY 的冻结映射收口。
 
-### P-RUNTIME-3 错误反馈质量
+### P-RUNTIME-3 错误反馈质量（M7.5，Approved / Build now，M7.1 的兜底）
 
-**证据**：REPORT §7——平台已把 400/401/429/404 正确分类为领域错误并干净收口（77/77）。Phase 2A 不重做分类，而是提升**反馈给 Agent 的可纠偏性**：畸形工具调用、未知工具、schema 错误的 Observation 是否包含足以让模型自纠的结构化提示（对齐 D6 规则 3/4/5，评估是否需要更明确的纠偏文案）。属实验轨，A/B 度量纠偏成功率。
+**证据**：REPORT §7——平台已把 400/401/429/404 正确分类为领域错误并干净收口（77/77）。**2026-07-30 用 M7 profile 的五模型复测**（多步 pytest 修复任务 × 5 次重复，Groq 加 30s 节流）进一步定位：25 次重复中 13 次失败，**13/13 全部是供应商侧 400 工具协议拒绝**，且平台给 Agent 的纠偏机会为 **0 次**（`gpt-oss-120b` 0/5 与 `llama-3.3-70b` 0/5 全部由此产生；`qwen3.7-flash` 与 `ling-3.0-flash:free` 均 5/5）。
+
+**状态订正**：本条此前标为“实验轨”，与 `docs/spec-phase2.md` §6 已承诺的“工具错误结构化反馈”冲突。按治理规则以产品规格为准，本条提升为 **Approved / Build now**，范围严格限于下述两类来源的可纠偏性，**不重做错误分类**，也不放宽平台本地校验。
+
+**与 M7.1 的从属关系**：M7.5 是 M7.1 治本主线的**兜底**，不是替代。真实成功率的根因是工具调用兼容性，应优先由 M7.1 的 prompt/命名/schema/格式 A/B 消除；M7.5 只在 M7.1 已尽力后仍出现的供应商 400 拒绝上，把“直接终止”改为有界结构化纠偏。**M7.5 的收益天然受 M7.1 影响**：若 M7.1 已把某模型的 400 拒绝率降到接近 0，M7.5 在该模型上收益趋零，这是预期结果而非缺陷；两者度量必须分列，不得用 M7.5 的兜底数字掩盖 M7.1 的治本效果或反之。
+
+**目标契约**：
+
+- **两类来源分别处理**：
+  - **平台本地校验拒绝**（JSON 非法、schema 不符、未知工具名）：延续 D6 规则 3/4/5 与 Gate 0 语义——同 `tool_call_id` 的错误 Observation + 继续循环。本条不改变该路径。
+  - **供应商侧拒绝**（HTTP 400 工具协议错误，供应商未返回 assistant 消息）：不得直接终止任务。适配器必须保留供应商结构化拒绝详情（错误码、原因、被拒绝的原始生成片段），Agent Loop 把它作为**有界 user 角色纠偏消息**注入下一轮，复用 Gate 0 的“无 tool call 纠偏事件”槽位：`agent.action` 的两个调用 ID 均为 `null`，不生成 Observation。
+- **判别器与失败关闭**：只有能从供应商响应中判定“工具协议错误”（如 `code=tool_use_failed`）时才进入纠偏路径；判别器缺失、认证/权限、限流和未识别错误一律沿用 M7 的类别与既有 `llm_error` 收口，不猜测。
+- **预算**：新增独立上限 `tool_protocol_max_corrections`（§9 默认 2）。被拒绝的请求无 usage，`iterations` 不递增，因此迭代/token 预算无法约束该循环；墙钟预算与取消优先继续生效，上限耗尽后按既有 `llm_error` 终止，**不新增公开状态或终止原因**。
+- **可观察**：纠偏轮次进入事件流，携带截断后的供应商错误码与原因；不得把完整 `failed_generation` 无界写入事件（延续 P-VERIFY 的截断约束）。
+- **度量**：用与证据同构的五模型 × 5 次重复对比纠偏前后成功率，并按错误类别分开统计。收益为零的模型不构成回退理由，但必须如实记录。
 
 ### P-PROVIDER Provider / Model Profile（正式设计对象）
 
-**证据**：REPORT §7/§7bis——当前配置是单组全局布尔能力开关（`backend/xirang/config.py` `llm_send_strict`/`llm_send_parallel_tool_calls`/`llm_send_store`），适配器只有单一 Chat Completions 路径（`backend/xirang/llm/adapter.py`）。四个模型能力/兼容性悬殊，单组全局开关无法表达“按模型准入”。对应 roadmap **R7 部分触发**。
+**证据**：REPORT §7/§7bis——当前配置是单组全局布尔能力开关（`backend/xirang/config.py` `llm_send_strict`/`llm_send_parallel_tool_calls`/`llm_send_store`），适配器只有单一 Chat Completions 路径（`backend/xirang/llm/adapter.py`）。四个模型能力/兼容性悬殊，单组全局开关无法表达“按模型准入”。2026-07-30 官方文档复核进一步确认 OpenAI、Groq、百炼和 OpenRouter 均提供 Responses 端点，但状态与字段能力不同；对应 roadmap **R7 的 Profile 与基础 transport 部分已触发**，证据见 `docs/phase2-evidence-matrix.md` §3.4。
 
 **目标契约（解决已证明的问题，不引入 LiteLLM / 复杂路由）**：
 
-- `ProviderProfile`：稳定 ID、base URL 模式、鉴权方式引用、端点能力（strict、parallel tool calls、usage、tool_choice）和按错误类别区分的重试策略。API Key 仍只来自控制面环境，不进入 profile 序列化、事件或日志。
-- `ModelProfile`：模型名、所属 provider、准入状态（**已验证基线 / 实验 / 不兼容**）、已验证场景集、已知失败指纹、证据时间、harness/tool schema 版本和推荐标记。模型别名可能漂移，准入结论必须绑定测试时间与轨迹版本，不能宣称永久能力。
+- `ProviderProfile`：稳定 ID、base URL 模式、鉴权方式引用、`supported_transports`、`default_transport`、Responses 是否发送 `store: false`、端点能力（strict、parallel tool calls、usage、tool_choice）和按错误类别区分的重试策略。API Key 仍只来自控制面环境，不进入 profile 序列化、事件或日志。
+- `ModelProfile`：模型名、所属 provider、准入状态（**已验证基线 / 实验 / 不兼容**）、已验证场景集、已知失败指纹、证据时间、harness/tool schema 版本、已验证 `tool_preset_id` 和推荐标记。模型别名可能漂移，准入结论必须绑定测试时间与轨迹版本，不能宣称永久能力。
 - **准入清单（用户裁定，已确认）**：百炼 `qwen3.7-flash` 在 2026-07-26 的固定 campaign/harness 基线上标 `已验证基线`（Stage 2 gate 达标：pytest 10/10 真实退出码 + 测试文件未改、TODO 5/5、并发 3/3）；Groq `gpt-oss-20b`/`gpt-oss-120b`/`llama-3.3-70b` 标 `实验`。准入状态变更须有 verifier 强化证据。
-- **首批装配**：composition root 从启动配置解析一个活动 `ProviderProfile + ModelProfile` 并注入全部 Worker。任务快照记录该解析结果，但 `POST /tasks` 不增加逐任务 provider/model 选择字段。多 profile 注册表是能力描述，不是自动路由器。
+- **首批装配**：composition root 从启动配置解析一个活动 `ProviderProfile + ModelProfile + LLMTransport` 并注入全部 Worker。任务快照记录该解析结果，但 `POST /tasks` 不增加逐任务 provider/model/transport 选择字段。多 profile 注册表是能力描述，不是自动路由器。
 - **429 与模型错误分离**：profile 显式区分供应商负载边界（可重试、可节流缓解）与模型能力/契约不兼容（重试无用），避免把 429 当模型能力（REPORT §7quater 明确要求）。
 - **不做**：LiteLLM、自动多模型路由、自动降级——这些进实验轨/roadmap R7，先解决“按模型准入 + 能力声明”这一已证明的问题。
 
 ---
 
-## Phase 2B — 可靠性与调度（Deferred / Roadmap）
+### P-LLM-TRANSPORT Chat Completions / Responses（M7R，Approved / Build now）
 
-对应 roadmap **R1**。REPORT 证据显示这尚未成为真实故障，因此本轮不实现；它仍是 steering 持久化、多控制面和重启恢复的共同前置。
+**目标**：在不改变 Agent Loop、EventLog、预算和工具执行产品语义的前提下，为已准入 Provider 增加 Responses transport。M7R 是一个小型协议适配层，不是通用模型网关，也不引入运行中路由。
 
-### P-RELIABILITY-1 并发能力的正确认识（订正误读）
+#### P-LLM-TRANSPORT-1 选择与冻结
 
-**证据**：`backend/xirang/scheduler/scheduler.py:121` 已按 `max_concurrent_tasks` 启动多个 Worker 协程；REPORT §7ter/§10 压力测试已验证并发隔离（60 任务×并发 6，容器峰值恒等于并发上限，0 残留）；campaign 并发 3/3 逐任务产物隔离通过。
+- 新增 `LLMTransport = chat_completions | responses`。启动配置可显式选择 transport；未显式选择时使用活动 Provider Profile 的 `default_transport`。为保持现有部署行为，首批内置 profile 默认仍为 `chat_completions`，选择 `responses` 必须显式配置。
+- composition root 在接受任务前验证活动 transport 属于 `supported_transports`；不支持则启动失败关闭，不发送探测请求，不静默回退。通用 `openai-compat` profile 默认只声明 `chat_completions`；只有建立独立 profile 并通过准入 gate 后才能放行 Responses。
+- Run / Execution Session 创建时冻结 `provider_profile_id + model + llm_transport + transport_schema_version`。同一次逻辑调用的有限重试复用相同 Model View Snapshot、transport 与序列化请求；运行中收到 400、404、超时或协议错误不得改发另一端点。
+- `RunMetadata`、`ProviderProfileProjection`、Task snapshot 与版本化 trace 以向后兼容字段公开 transport 和 transport schema 版本，不公开 base URL、请求 Header 或凭据。
 
-**结论**：“多任务并行”**不是 Phase 2 要新增的能力**（此前草案误列为 2C）。Phase 2 在可靠性层要设计的是：**资源感知调度、公平性、优先级、租约、尾延迟**，而非重复实现并行。
+#### P-LLM-TRANSPORT-2 内部调用契约
 
-### P-RELIABILITY-2 持久化与恢复（R1）
+- `AgentRunner` 不消费 OpenAI SDK 的 Chat message 或 Responses output 对象。LLM 端口归一化为平台内部调用契约：请求由 `instructions + Model View typed transactions + tools` 构成；结果至少包含 `output_text`、零个或多个规范化 tool call（`provider_call_id/name/arguments`）、usage、transport、可选 `provider_response_id` 与下一轮所需的 provider replay items。
+- provider replay items 只是某个权威 EventLog 事务的 transport 附件，用于无损构造下一次请求；它不能成为第二套独立历史，不能改写平台 Action/Observation，也不能脱离 EventLog 单独决定恢复结果。M10 持久化时必须与事务、事件高水位和 transport schema 版本绑定。
+- `OpenAIChatAdapter` 负责 Chat message 与内部事务之间的序列化；`OpenAIResponsesAdapter` 负责 Responses typed Items。两者必须返回同一内部 `LLMResult`，错误分类与重试继续复用 P-PROVIDER，不在 Agent Loop 中增加 `if responses` 分支。
 
-**证据**：`_TaskEntry`、事件序号（`next_event_id`）、runner 引用、待清理集合（`_deletion_retries`）全部驻留调度器内存（`scheduler.py:61-111`）。内存 TaskStore 重启即丢。这也是 **steering 的前置**：谁分配全局单调事件序号、Worker 分离后命令如何路由、command inbox 如何持久化、重启后 received 未 consumed 的 steering 如何恢复——按当前内存架构直接加 `/steer` 会强化单控制面耦合，未来拆 Worker/多控制面时被迫重写。
+#### P-LLM-TRANSPORT-3 Responses 序列化
 
-**设计对象（原型先行）**：持久 TaskStore / EventLog、Worker 租约与所有权、重启恢复、事件序号分配的可持久来源、命令 inbox 持久化。**在架构设计与原型完成前，steering 不落地实现**（见 spec-phase2 与 P-EXP）。
+- 请求使用 `/responses` 的 `input` typed Items；Chat 的 externally tagged function schema 与 Responses 的 internally tagged function schema 使用各自 serializer，不能复用同一原始 request dict。首版沿用一次返回一个逻辑 generation、平台每轮至多一个行动的既有约束。
+- 响应从 `response.output` 解析 `message`、`function_call` 及继续推理所需的其他返回 Items；所有返回 Items 按原顺序挂接到当前模型事务。`response.output_text` 只作为文本便利投影，不能代替 typed output 解析。
+- `function_call.call_id` 原样进入 `provider_tool_call_id`，平台继续生成任务内唯一 `tc_N`。工具完成后 serializer 生成 `function_call_output`，其 `call_id` 必须使用供应商 ID；事件 Action/Observation 仍只使用平台 ID。缺失、空、非字符串或同一响应内重复的 `call_id` 复用 P-GATE0-1 `provider_protocol_error` 路径。
+- Responses `usage.input_tokens` / `usage.output_tokens` 归一化为既有 `prompt_tokens` / `completion_tokens`；usage 或必要字段缺失时失败关闭，不能因 transport 不同绕过 token budget。
+- 首版只实现非流式 `responses.create`，保持当前 LLM 调用与 SSE 任务事件边界。Responses typed streaming SSE、background mode 和供应商原生托管工具留在 roadmap，不与基础 transport 同批实现。
 
-### P-RELIABILITY-3 资源感知调度与容量基准
+#### P-LLM-TRANSPORT-4 无状态重放与供应商差异
 
-资源感知调度、优先级、公平性、租约、尾延迟的容量基准。延续 REPORT §7ter 压力测试框架（scripted 模型 × 真实 Docker，后台高频采样容器峰值）。
+- 首版固定 `responses_state_mode=manual_items`：不使用 `previous_response_id` 或 Conversations API，不发送 `store: true`，每轮从权威 Model View 重放完整 typed Items。这样可以同时覆盖 OpenAI 的无状态模式、Groq 不支持状态字段、百炼的兼容子集和 OpenRouter 的强制无状态端点。
+- Provider Profile 只表达经官方文档与真实 E2E 验证过的请求字段。OpenAI / 百炼可发送 `store: false`；Groq 首版省略其官方列为不支持的 `store`、`previous_response_id`、`truncation`、`include` 等字段；OpenRouter省略 `store` 和 `previous_response_id`；未知兼容站点不猜测。
+- capability probe 只能作为管理员显式执行的准入测试：固定请求、无任务副作用、结果进入证据矩阵并绑定日期/profile/transport schema。生产任务不得在每个 Run 前发送探针，也不得用一次 404/400 自动学习能力。
+- 首批只承诺重放供应商实际返回且平台已验证的 Items；依赖服务端保存的 reasoning state、OpenAI encrypted reasoning include、可复用 prompt、Conversations、background 和跨 Provider 状态迁移均不在 M7R 范围。
 
-### P-RELIABILITY-4 工作区版本管控与 Checkpoint（依赖持久化前置）
+#### P-LLM-TRANSPORT-5 错误、重试与可观察性
 
-**现状订正**：MVP 为每个任务创建一个容器，`/workspace` 文件系统会跨多次 `bash` exec 持续存在；无状态的是每次 `bash -lc` 的 shell 进程状态（cwd、环境变量、后台进程），不是工作区文件。exec 通道失效时整个容器才会被销毁。当前真正缺少的是平台可信的逐行动 diff、版本历史、可回退 checkpoint，以及控制面重启后的工作区恢复。
+- HTTP 与 SDK 错误继续映射到 `LLMErrorCategory`。端点不存在或请求字段不被接受属于当前 transport 的明确失败；只有 P-RUNTIME-3 能判定的供应商工具协议拒绝才进入有界纠偏，不能触发 Chat fallback。
+- 禁止 `POST /responses` 失败后在同一逻辑调用自动 `POST /chat/completions`：前一次请求可能已计费或执行，且两种协议的 tool call ID、reasoning state 和消息形状不同；自动重发会产生双重副作用并破坏不可变重试输入。
+- 指标与 trace 至少按 provider/model/transport 分组记录调用次数、协议错误、重试、tokens、墙钟和费用估算；真实模型准入必须分别标记 Chat 与 Responses 证据，Chat 的 `verified_baseline` 不自动继承给 Responses。
 
-**依赖拆分**：M8 为 verifier 生成初始/候选快照和可信 diff，不需要改写 D8/D9，也不自动升级为通用 checkpoint。任务内逐行动 diff 可以在后续独立 gate 中复用该能力；跨进程恢复、暂停/继续和耐久 checkpoint 才依赖 P-RELIABILITY-2。第二轮首批不实现通用工作区版本历史。
+---
 
-**设计方向（原型先行）**：
+### P-AGENT-CORE Agent Capability Core（M11，Approved / Build now）
 
-- 平台权威历史不得依赖 Agent 可写工作区内的 `.git`；Agent 与 `.git` 同 UID 时可删除或伪造它。
-- 首选方向是通过受信归档通道生成内容寻址的 manifest/snapshot，并以 task/event/candidate ID 关联到控制面元数据。上传仓库原有 `.git` 只能作为任务数据，不能充当平台审计账本。
-- verifier 用初始快照与冻结候选做确定性 diff；未来逐行动 checkpoint 可复用相同快照原语，但必须另行定义存储上限、回收和恢复原子性。
-- 产物是否附带平台生成的版本历史属于独立产品契约，当前不承诺。
+**证据边界**：`docs/phase2-evidence-matrix.md` §2.2 汇总 Claude/Codex 官方文档、OpenHands 固定提交源码以及 OpenedClaude 对 `@anthropic-ai/claude-code@2.1.88` source map 的固定版本解读。官方文档和开源源码决定可确认的产品/实现事实；OpenedClaude 用于补充 QueryEngine、文件状态缓存、大结果持久化、microcompact、恢复一致性和 Bridge 等机制细节，其具体工具数量、内部函数和开关只作为版本快照。M11 仍须用 Xirang 真实模型任务集和 Gate 0 轨迹验证收益。
 
-**与安全不变量的关系**：平台元数据必须位于 Agent 不可写边界之外；这与“沙箱即防线、不做命令白名单”不冲突，也避免用命令审查假装保护 `.git`。
+#### P-AGENT-CORE-1 复用边界
 
-**触发**：M8 先交付候选级 snapshot/diff；当 Phase 2B 启动耐久 TaskStore、Worker 所有权和恢复时，再扩展为逐行动 history、checkpoint 与跨重启恢复。roadmap R1 已包含后半部分。
+- 不新增 Agent OS、工作流引擎、通用状态机或第二套历史存储；`AgentRunner` 继续负责循环，`ContextBuilder` 继续负责模型视图，`ToolDispatcher` 继续负责工具协议和平台授权。
+- EventLog / Action / Observation 是权威历史；Model View 是每次 LLM 调用前的不可变派生快照。投影变化不得改写历史，不得改变 `tool_call_id` 因果键；M10 持久化 EventLog、快照高水位和 M7R transport replay 附件的事务绑定，不另存一份可独立漂移的“模型消息历史”。
+- 新能力均受现有迭代、token、墙钟、死循环、取消和沙箱安全不变量约束，不增加隐式预算。
+
+#### P-AGENT-CORE-2 项目指令
+
+- 工作区准备完成、首个 LLM 调用前，读取根目录 `AGENTS.md`；不存在时回退 `CLAUDE.md`。这是 Xirang 自己的跨生态兼容顺序：Codex 官方契约只证明 `AGENTS.md`，Claude Code 官方契约只证明 `CLAUDE.md`，实现和文档不得把 fallback 误写为上游原生行为。内容设独立大小上限，进入 Model View 和版本化 trace，但不进入公开错误或凭据日志；运行元数据至少记录相对来源、SHA-256、原始字节数和是否截断，不记录宿主绝对路径。
+- 指令是不可信任务输入，只能约束 Agent 的工作方式，不能覆盖平台安全、预算、工具、网络和终态规则。
+- 第一版不递归读取路径级指令，不抓取远程指令，不实现语义索引；路径级指令可在有真实任务收益后单独晋级。
+
+#### P-AGENT-CORE-3 Model View 快照与完整性
+
+- Model View 固定由 `system prompt + task + project instructions + budget + current working plan + applied steering + recent complete transactions` 构成。
+- 每次调用 LLM 前生成内部 `ModelViewSnapshot`；至少包含 `event_high_watermark`、`project_instruction_digest`、`working_plan_revision`、`applied_steering_ids`、`tool_preset_id`、`tool_schema_version`、`view_digest`、估算 token 数以及完整/冷凝/移除事务计数。它进入受限 trace/run metadata，不把完整上下文复制进公开 snapshot。
+- 同一次供应商请求的有限重试复用同一个 `ModelViewSnapshot`。在请求进行中收到的 steering 只进入下一次快照，避免一次逻辑调用因并发输入发生不可审计漂移。
+- `ModelViewValidator` 在每次 LLM 调用前和 M10 恢复审计时验证：每个非空平台 Action ID 恰有一个 Observation、Observation 不重复、tool result 不孤立、同一 API response/事务不被拆开。违反不变量时停止调用 LLM，记录结构化内部错误并按既有终止原因失败关闭。
+- M10 恢复扫描发现已持久化 Action 但无 Observation 时，不自动恢复旧工具或 shell 进程；写入有界的 synthetic interrupted/cancelled Observation 以闭合因果链，再按既有终止原因收口。Snapshot 的 `last_event_id` 不得领先于权威 EventLog。
+
+#### P-AGENT-CORE-3A 确定性两级冷凝
+
+- 冷凝以完整 API 轮次或完整 Action/Observation 事务为原子单位。第一层只把较旧、可重现的工具结果替换为 typed stub，保留 tool name、平台/provider ID、status、exit code、原始 stdout/stderr 字节数、digest、截断标记和可选 `output_ref`；assistant tool call 与 tool result 仍同时存在。
+- 第一层后仍超过目标，第二层才整组移除最旧事务。稳定 system/task/project instructions、当前预算、working plan、已应用 steering 和最新完整事务不能被拆开。
+- 冷凝是 Model View 投影，不改写权威 EventLog。第一版不调用 LLM 摘要，不做 repo map、向量检索、跨会话记忆或任意 checkpoint；高级上下文仍属 P-EXP-CONTEXT。
+
+#### P-AGENT-CORE-3B 有界可恢复输出
+
+- Sandbox 的 command output hard limit 继续是第一道边界；Observation/EventLog 和 Model View 各自再施加存储/投影上限。stdout 与 stderr 分别采用 head+tail 预览并预留独立额度，公开 `stdout_bytes`、`stderr_bytes`、`omitted_bytes`、digest 和 `truncated`，不能继续用 stdout 优先填满全部额度的策略。
+- 如 hard limit 内的原始输出大于 Model View 上限，可由最小 `ToolOutputStore` 保存为 task-scoped opaque `output_ref`；事件只记录引用和摘要，不记录宿主路径。读取接口只允许当前 Task/Execution Session、固定 offset/limit、总读取预算和终态留存期，清理与 M10 Session 一致。
+- `output_ref` 不是 artifact、长期记忆或无界日志。达到 sandbox hard limit 后仍按既有 `output_limit_exceeded` 语义，不得通过输出存储绕过资源上限；公开事件和 fixture 继续执行凭据扫描。
+
+#### P-AGENT-CORE-4 Working Plan
+
+- 新增受控 `update_plan` 工具和可选计划投影；步骤只有 `text` 与 `pending / in_progress / completed`，最多一个 `in_progress`，步骤数和文本长度有界。
+- 计划更新作为可观察事件写入任务 EventLog，供下一次 Model View、M10 恢复扫描和 U2 展示使用；计划不改变公开 TaskStatus 和 verifier 终态。
+- 计划不要求用户确认，不产生 `awaiting_plan_review`，不表达 DAG、依赖、优先级、子任务或 Agent 间 handoff。
+
+#### P-AGENT-CORE-5 Action-boundary Steering 与 Interrupt
+
+- `POST /tasks/{id}/steer` 使用独立幂等键接收有界文本；任务只在当前工具完成、下一次 LLM 调用前应用，并通过 SSE 报告 `received / applied / rejected`。
+- Steering 状态转换与 `begin_finalize` 原子裁决：若 steering 已 accepted/received 而在途 LLM 随后返回 `finish`，该 finish 生成同 ID 的 `finish_deferred_due_to_steering` Observation，不冻结候选；平台先把 steering 标为 applied，再进入下一轮。`begin_finalize` 已成功后到达的 steering 明确 `rejected/finalizing`。每个 accepted steering 最终必须进入 applied 或 rejected，不能长期停留 received。
+- Steering 只在内部 phase 为 `running` 且尚未进入 finalizing 时接受；queued/preparing 以 `not_running` 拒绝，cancelling/finalizing/terminal 按当前状态拒绝。它不抢占运行中命令、不改变工具权限、不创建后台任务；注入文本计入原任务 token/墙钟预算。
+- 现有 `cancel` 继续作为立即 Interrupt：取消 LLM/工具、补齐未完成的 Observation 并进入既有取消终态；M11 不新增 pause/resume 或暂停后原地续跑。
+
+#### P-AGENT-CORE-5A 确定性 Stuck Detection
+
+- 在既有连续相同 action fingerprint 上增加：重复错误类别、A-B 交替、连续未知/被拒工具、连续无 tool call、重复读取同 digest 文件以及重复 stale-edit 拒绝。所有规则使用事件和工具结果的确定性指纹，不调用 critic/side LLM。
+- 第一次命中模式时只注入一次结构化策略纠偏，要求读取最新错误并采用实质不同的行动；下一窗口再次命中则沿用既有 `dead_loop` 终止原因。阈值、窗口和纠偏次数进入 harness 版本与测试 fixture。
+
+#### P-AGENT-CORE-6 Verifier 接口
+
+- M11 不创建第二套完成判定。`finish` 仍进入 M8 候选快照与 verifier；确定失败最多生成一次结构化 Observation，反馈回同一 Agent Loop，并继续受 M8/MVP 预算和 dead-loop 约束。
+- Working Plan、steering 文本和 Agent 最终报告都不能替代 verifier outcome。
+
+#### P-AGENT-CORE-6A Tool Preset 与文件工具 A/B
+
+- 不建立通用插件 registry。第一版使用静态、确定排序的 `ToolPreset` 列表；每个 run 在首个 LLM 调用前冻结 `tool_preset_id + tool_schema_version`，模型只看到 preset 中允许的工具。未知/被禁工具仍按 D6 结构化拒绝，安全检查默认 fail-closed。
+- 默认 preset 保持现有能力加 M11 已批准的 `update_plan`；文件工具只进入逐模型 gated A/B。至少比较 `bash-only` 与 `bash + read_file/edit_file`（必要时另测受限 patch），同一实验只能改变一个工具因子，结果绑定 provider/model/harness/prompt/schema/preset 版本。
+- `read_file` 返回内容、范围、SHA-256 和文件状态；重复读取同范围且 digest 未变化可返回 `file_unchanged` 存根。`edit_file` 至少校验 workspace 相对路径、symlink/越界、大小上限、`old_string != new_string`、旧内容存在且默认唯一，以及 `expected_sha256` 与最近 read state 一致；不匹配时拒绝并要求重新读取。新建/整文件覆写不因本实验自动批准。
+- A/B 只有在客观 verifier 正确率不回退、协议失败和无效循环可分类、路径安全负向测试全过且调用/tokens 有可解释收益时，才允许另行修订产品规格改变默认 preset；“模型经常幻觉某工具”本身不是直接开放该工具的充分条件。
+
+#### P-AGENT-CORE-7 非目标
+
+M11 不承诺计划审批、抢占运行中工具、后台任务树、并行工具资源锁、通用 hooks/plugins/MCP、子 Agent、多 Agent、LLM 会话摘要、代码 RAG、长期记忆、无界工具输出、任意 checkpoint/rewind、跨进程接管或复杂调度。
+
+---
+
+## Phase 2B — 任务执行会话（M10，Approved / Build now）
+
+MVP 已证明进程内并发、背压、取消和资源回收语义可靠，但代码审计确认 `_TaskEntry`、`asyncio.Queue`、事件序号、Runner 引用和 `_deletion_retries` 全部驻留单控制面内存。它是安全的单进程执行器，但还没有形成可查询、可观察、可审阅的 Cloud Agent 任务会话。M10 补会话持久化/投影、阶段语义、重启后的查询和结果审阅，不把通用分布式调度提前打包进首批。
+
+### P-SESSION-1 一致性边界与非目标
+
+- 公共 `TaskStatus` 保持向后兼容；排队和各执行阶段通过新增的可选 execution projection 表达，不让公开状态倒退。
+- 第二轮采用**单部署、单控制面、固定并发协程**；保留现有 FIFO、背压、取消和清理语义，不实现跨进程所有权、lease、fencing、复杂公平性或动态资源放置。
+- AgentRunner 继续是“单 Execution Session 内的自主循环”；M10 负责确定性任务阶段投影，M11 负责窄范围 Agent Capability Core；两者都不引入额外 planner 模型、计划审批、多 Agent 或通用工作流 DAG。
+
+### P-SESSION-2 Task / Execution Session 与持久存储
+
+领域对象边界：
+
+- `Task`：用户输入、幂等键、公开状态、当前执行会话、取消标志和结果摘要。
+- `ExecutionSession`：一次不可变的 provider/model、workspace source、sandbox/verifier、版本元数据和预算快照；内部可带可选 `run_id`，但不向用户暴露 Attempt 编排。
+- `EventLog`：按 task/session 追加；事件 ID 必须在单部署存储边界内单调唯一，SSE 断线可按游标继续。
+- `CleanupRecord`：记录 sandbox/verifier/fetch 资源标识、状态、最后错误和清理结果；不能只依赖进程退出前的内存集合。
+
+首批不锁定 PostgreSQL。实现可复用现有存储端口，选择适合单部署的 durable store；任务、会话、初始事件和队列可见性必须避免半创建。不得为 M10 引入 Redis、Kafka、通用工作流引擎或数据库租约协议；`MemoryTaskStore` 只有在明确开发模式下使用，不能被描述为重启可恢复。
+
+### P-SESSION-3 生命周期、取消与清理
+
+- 任务提交受现有有界 FIFO 和并发上限约束；队列满继续返回 429。
+- 取消请求写入 Task/session 后立即可见；在 source、sandbox、LLM、tool、verifier、artifact 和 cleanup 边界检查，控制面重启不能清除取消意图。
+- 阶段、取消、超时、清理和终态事件进入同一 EventLog；payload 有界且不含凭据、代理地址或宿主细节。
+- 资源清理必须幂等；停止未确认时不得释放运行槽或伪造已完成的资源状态。
+
+### P-SESSION-4 确定性执行阶段
+
+Execution Session 内部状态机：
+
+```text
+queued
+  -> preparing
+  -> running
+  -> verifying
+  -> finalizing
+  -> cleanup
+  -> terminal
+```
+
+- M7/M7R 的 provider/model/transport profile 和 sandbox/verifier/fetch 配置进入不可变 Execution Session 快照。
+- M8 的 verifier 作为 Session 的受管阶段执行；验证失败反馈仍按同一 finish `tool_call_id` 回到当前 Session。
+- M9 source preparation 在首个 LLM 调用前完成；失败不调用 LLM，且不创建第二个公开 Task。
+- Task 对外只有一个权威当前 Execution Session；第二轮不提供用户主动创建多个 Session 或选择历史 Session 的 API。
+
+### P-SESSION-5 重启、重试与恢复边界
+
+- 控制面重启后 queued 任务必须可查询；是否自动重新执行运行中任务由实现明确规定，不能静默重复。
+- 第二轮不新增 `worker_lost`，不承诺恢复任意 LLM 对话、shell 进程或工作区中间点；若实现一次基础设施重试，必须从可信初始输入重新执行并单独记录原因。
+- 启动恢复扫描非终态任务、CleanupRecord、终态/artifact 不一致和孤儿容器；恢复操作幂等，停止确认优先。
+
+### P-SESSION-6 可观察性与扩展边界
+
+任务 snapshot/API 以向后兼容的可选 `execution` 投影公开：可选 `run_id`、phase、queued/started/terminal 时间、取消/清理摘要、verification 和 artifact 状态。不公开数据库细节、宿主信息、Docker socket 或代理配置。基础指标至少包含队列深度、排队等待、各阶段耗时、取消/超时、清理结果和终态计数；Prometheus/Tracing 后端接入不作为 M10 首批硬依赖。
+
+### P-SESSION-7 工作区版本与 Checkpoint 边界
+
+MVP `/workspace` 已跨命令持续；M10 持久的是 Task/Execution Session 元数据、可信初始输入以及 M8 候选/最终 artifact digest，不等于逐行动工作区 checkpoint。平台权威历史不得依赖 Agent 可写 `.git`。通用逐行动 diff、回退、暂停后原地继续和中间 checkpoint 仍留 roadmap；进入前必须另行定义存储上限、回收、敏感数据和恢复原子性。
 
 ---
 
@@ -704,20 +859,26 @@ UI 消费 P-SANDBOX-4 的显示状态、控制状态与 `control_epoch`：
 
 以下能力**降级为独立实验**，各自需要真实场景、假设、指标、进入契约的阈值，逐项晋级，默认不实现。
 
-### P-EXP-PLAN 可观察执行前计划
+> **范围订正（本轮）**：工具协议与 ACI A/B（P-RUNTIME-1 / M7.1）**已从实验轨提升为 Approved / Build now 的治本主线**，不再属于本 Track。本 Track 中与工具相关的只剩 **文件编辑工具（`read_file/edit_file`/受限 patch）改变默认 preset** 这一项——它是 M11 的 gated 实验（P-AGENT-CORE-6A），复用 M7.1 的 A/B 方法但不在 M7.1 首批默认路径。M7.1 处理 bash-only 内部的 prompt/命名/schema/provider 格式，本项处理是否引入编辑工具这一 preset 因子，两者不可混为一谈。
+
+### P-EXP-PLAN 计划审批与复杂 planning
+
+M11 的 `update_plan` 只保留为工作状态，不属于本实验。以下能力仍需独立晋级：
+
 - 假设：结构化计划以 `plan.proposed`/`plan.revised` 可观察呈现，修订必带原因，不阻塞执行；不改变终态判定（仍由 verifier/产物决定）。
 - **强制确认 `awaiting_plan_review` 默认不做**（用户裁定：仅严格受限场景才考虑；本轮未授权强制确认）。
 - 指标：计划事件与实际行动一致性、修订原因完整性、无计划时不产生空事件。
 
-### P-EXP-STEER 受控 steering
-- **前置：P-RELIABILITY-2 的持久化/命令路由架构设计与原型**（否则强化单控制面耦合，见证据）。
-- 假设：steering 在“当前工具结束、下次决策前”生效，不中断运行中命令，取消优先。
-- 命令通道：独立幂等 HTTP（`POST /tasks/{id}/steer`）+ SSE 回报 received/applied/rejected；不引入 WebSocket（除非高频交互延迟经测量成为真实瓶颈）。
-- 指标：received→applied 迭代延迟、配对率、steer×cancel 竞态终态唯一性、上下文注入不拆 tool call/result 对、token 预算影响。
-- 计费：注入 token 计入既有预算，不新增独立预算（除非实验证明必要）。
+### P-EXP-STEER 抢占式、后台与高频 steering
+
+M11 已批准 action 边界 steering；以下能力仍不放行：
+
+- 抢占运行中命令、暂停后原地继续、后台任务树和多 Agent 消息路由。
+- 高频双向通道、WebSocket、独立 steering 预算或跨会话 steering。
+- 指标继续关注 received→applied 延迟、配对率、steer×cancel 竞态终态唯一性、上下文注入不拆 tool call/result 对和 token 影响。
 
 ### P-EXP-CONTEXT 高级上下文（R6，只做测量与 A/B）
-**证据**：REPORT 未显示长任务丢失事实；roadmap R6 未触发。**只做测量与 A/B，不直接加摘要压缩**（订正此前草案直接引入摘要）。仅当离线 A/B 证明 prompt-token/P95 收益且不降低产物正确性，才走契约升级。
+M11 已批准确定性的 Model View 和事务级裁剪；本节只覆盖 LLM 生成摘要、动态 repo map、语义检索、跨会话记忆和模型专用长期上下文。**证据**：REPORT 尚未显示 Xirang 长任务稳定丢失事实。只有离线 A/B 证明 prompt-token/P95 收益且不降低产物正确性，才走契约升级。
 
 ### P-EXP-HITL Approval / HITL（roadmap，暂不实现）
 保留为后半阶段安全实验。契约要素见 spec-phase2。进入前须有确定的真实审批场景（PR 创建/外部消息/发布部署/删除远程资源/授权第三方/高成本不可逆操作）。**用户裁定：暂无确定场景，保留 roadmap。**
@@ -736,8 +897,8 @@ UI 消费 P-SANDBOX-4 的显示状态、控制状态与 `control_epoch`：
 - `spec.md` / `docs/design.md` 已加“MVP / v1 阶段说明 + Phase 2 链接”（本轮已执行）。
 - `sandbox/README.md` 对旧路径的引用已修正为归档路径（本轮已执行）。
 - P-GATE0-1 实现后，以 Phase 2 契约和测试记录新增字段；MVP D6/D10/D16 继续作为历史基线，不原地改写。前端新实现只按 `tool_call_id` 配对。
-- `调研报告/` 三份前端设计规范中越过 SOT 的 steering/planning“核心·C 可用”与 approval 层，按实验轨状态同步降级（不标为可用），待各自实验晋级后再更新。
+- `调研报告/` 三份前端设计规范中，working plan 与 action 边界 steering 只可按 M11 窄契约投影；越过该边界的“核心·C 可用”、计划审批、抢占式/后台 steering 与 approval 层继续按实验轨降级（不标为可用），待各自实验晋级后再更新。
 
 ## P-BASELINE 与 MVP 测试基线的关系
 
-Phase 2 实现时，`uv run python scripts/verify.py --docker` 必须持续通过，作为会随测试增长的回归护栏；历史测试数量只记录在证据矩阵，不写成长期契约。scripted 模型 × 真实 Docker 的平台语义矩阵与压力测试继续作为无网络基线。Phase 2 新能力新增独立测试，不放宽 MVP 断言。
+Phase 2 实现时，`uv run python scripts/verify.py --docker` 必须持续通过，作为会随测试增长的回归护栏；历史测试数量只记录在证据矩阵，不写成长期契约。scripted 模型 × 真实 Docker 的平台语义矩阵与压力测试继续作为无网络基线。M7R 必须让 Chat Completions 与 Responses 对同一 scripted tool loop 产生等价的平台 Action/Observation，并用独立真实端点 E2E 验证各 Provider 的字段子集；Phase 2 新能力新增独立测试，不放宽 MVP 断言。
