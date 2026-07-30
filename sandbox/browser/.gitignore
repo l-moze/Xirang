@@ -1,0 +1,3 @@
+# Google Chrome .deb 是构建输入（体积大、非源码），不提交
+google-chrome-stable.deb
+*.deb

@@ -1,0 +1,4 @@
+{
+  "comment": "POC ONLY: this profile allows every syscall. It proved Chrome can enable its own user/pid namespace sandbox under the other Xirang container controls; it does not provide a production container seccomp boundary. Browser-1 must derive and negatively test a default-deny profile before release.",
+  "defaultAction": "SCMP_ACT_ALLOW"
+}

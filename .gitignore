@@ -27,3 +27,6 @@ Thumbs.db
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+tmp/
+outputs/
+.playwright-cli/
