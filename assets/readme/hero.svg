@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">Xirang 息壤</title>
+  <desc id="desc">Xirang 是一个在隔离沙箱中运行可观察、可取消、有预算边界的自主 Agent 平台。</desc>
+
+  <rect width="1200" height="400" rx="20" fill="#f6f6f3"/>
+  <path d="M0 328H1200" stroke="#e3e2dc"/>
+
+  <g id="identity" transform="translate(64 54)">
+    <g aria-hidden="true">
+      <rect width="40" height="40" rx="10" fill="#0e6e5c"/>
+      <path d="M11 24c6-11 13-13 18-13-1 8-5 15-14 18" fill="none" stroke="#fbfbf9" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M14 29c4-7 8-11 14-15" fill="none" stroke="#fbfbf9" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <text x="0" y="104" fill="#1d1c19" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="70" font-weight="700">Xirang</text>
+    <text x="0" y="150" fill="#0e6e5c" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="26" font-weight="650">息壤 · Cloud Agent Platform</text>
+    <text x="0" y="206" fill="#5f5c55" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="23">让自主 Agent 在隔离环境中持续执行，</text>
+    <text x="0" y="240" fill="#5f5c55" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="23">让每次决策、行动、观察与收口都可追踪。</text>
+  </g>
+
+  <g id="execution-loop" transform="translate(650 44)">
+    <rect width="486" height="276" rx="16" fill="#ffffff" stroke="#cfcec6"/>
+    <text x="24" y="36" fill="#8a877e" font-family="ui-monospace,'SFMono-Regular',Consolas,monospace" font-size="18">ONE TASK / ONE ISOLATED WORKSPACE</text>
+
+    <g transform="translate(24 64)">
+      <rect width="130" height="56" rx="8" fill="#f0efeb" stroke="#cfcec6"/>
+      <text x="65" y="35" text-anchor="middle" fill="#1d1c19" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="20" font-weight="600">自然语言任务</text>
+      <path d="M140 28H180" stroke="#0e6e5c" stroke-width="2"/>
+      <path d="m174 22 8 6-8 6" fill="none" stroke="#0e6e5c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <rect x="190" width="248" height="136" rx="10" fill="#e3f0ec" stroke="#0e6e5c"/>
+      <text x="208" y="30" fill="#0b5a4b" font-family="ui-monospace,'SFMono-Regular',Consolas,monospace" font-size="18">AGENT LOOP</text>
+      <g transform="translate(208 50)" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="20" font-weight="600">
+        <rect width="64" height="44" rx="7" fill="#ffffff"/>
+        <text x="32" y="28" text-anchor="middle" fill="#1d1c19">决策</text>
+        <path d="M72 22H91" stroke="#0e6e5c" stroke-width="2"/>
+        <rect x="99" width="64" height="44" rx="7" fill="#ffffff"/>
+        <text x="131" y="28" text-anchor="middle" fill="#1d1c19">行动</text>
+        <path d="M171 22H190" stroke="#0e6e5c" stroke-width="2"/>
+        <rect x="198" width="64" height="44" rx="7" fill="#ffffff"/>
+        <text x="230" y="28" text-anchor="middle" fill="#1d1c19">观察</text>
+        <path d="M230 52v14c0 9-7 16-16 16H16C7 82 0 75 0 66V52" fill="none" stroke="#0e6e5c" stroke-width="2" stroke-dasharray="5 5"/>
+      </g>
+
+      <path d="M314 146v24" stroke="#0e6e5c" stroke-width="2"/>
+      <path d="m308 164 6 8 6-8" fill="none" stroke="#0e6e5c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="190" y="180" width="248" height="48" rx="8" fill="#ffffff" stroke="#cfcec6"/>
+      <circle cx="214" cy="204" r="8" fill="#157f3d"/>
+      <text x="234" y="211" fill="#1d1c19" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="20" font-weight="600">结果 + workspace.zip</text>
+    </g>
+  </g>
+
+  <g id="metadata" transform="translate(64 362)" fill="#5f5c55" font-family="ui-monospace,'SFMono-Regular',Consolas,monospace" font-size="18">
+    <text>FASTAPI · DOCKER · REACT · SSE</text>
+    <text x="1072" text-anchor="end">MVP / v1</text>
+  </g>
+</svg>
